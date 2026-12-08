@@ -1,0 +1,147 @@
+package doctor
+
+import (
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"crew-agent/internal/testutil"
+)
+
+// Each case runs on the stand-in sbx in a throwaway HOME and checks the status of the checks it is about.
+// Host checks (kvm, PATH) depend on the machine and are not asserted.
+func TestDoctor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in sbx is a shell script")
+	}
+	root, _ := filepath.Abs("../../..")
+	tpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.runspec"))
+	envTpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.env"))
+	const goodEnv = "ANTHROPIC_BASE_URL=https://api.example.test/x\nAGENT_MODEL=m\n"
+	valid := func(t *testing.T, home string) {
+		d := mk(t, filepath.Join(home, ".crew", "p"))
+		repo := testutil.GitRepo(t, filepath.Join(home, "code"))
+		sec := filepath.Join(d, "secret")
+		write(t, sec, "tok\n", 0o600)
+		write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, repo, sec), 0o600)
+		write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+	}
+	then := func(f func(t *testing.T, home string)) func(t *testing.T, home string) {
+		return func(t *testing.T, home string) { valid(t, home); f(t, home) }
+	}
+	envWith := func(s string) func(t *testing.T, home string) {
+		return then(func(t *testing.T, home string) { write(t, filepath.Join(home, ".crew", "p", "agent.env"), s, 0o600) })
+	}
+	cases := map[string]struct {
+		setup func(t *testing.T, home string)
+		env   []string
+		want  map[string]Status
+	}{
+		"valid": {setup: valid, want: map[string]Status{
+			"config.runspec": OK, "config.sbxenv": OK, "config.branch": OK, "config.identity": OK, "config.jobdir": OK, "config.signal": OK,
+			"config.maxturns": OK, "config.maxwall": OK, "config.size": OK,
+			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK,
+			"secret.file": OK, "secret.mode": OK, "plugin.bin": OK, "plugin.files": OK,
+			"sbx.version": OK, "sbx.daemon": OK, "sbx.virt": OK, "sbx.auth": OK, "sbx.policy": OK, "sbx.template": Warn,
+		}},
+		"no runspec": {setup: func(t *testing.T, home string) { mk(t, filepath.Join(home, ".crew", "p")) },
+			want: map[string]Status{"config.runspec": Missing, "env.file": Missing, "secret.locator": Missing}},
+		"placeholders": {setup: func(t *testing.T, home string) {
+			d := mk(t, filepath.Join(home, ".crew", "p"))
+			write(t, filepath.Join(d, "agent.runspec"), string(tpl), 0o600)
+			write(t, filepath.Join(d, "agent.env"), string(envTpl), 0o600)
+		}, want: map[string]Status{"config.placeholders": Warn, "config.repo": Missing, "env.url": Missing, "env.model": Missing}},
+		"token in agent.env":  {setup: envWith(goodEnv + "ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
+		"export in agent.env": {setup: envWith(goodEnv + "export X=1\n"), want: map[string]Status{"env.export": Warn}},
+		"quoted value":        {setup: envWith(goodEnv + "Y=\"q\"\n"), want: map[string]Status{"env.bare": Missing}},
+		"trailing blank":      {setup: envWith(goodEnv + "Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
+		"secret world-readable": {setup: then(func(t *testing.T, home string) {
+			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
+		}), want: map[string]Status{"secret.mode": Missing}},
+		"secret group-writable": {setup: then(func(t *testing.T, home string) {
+			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o620)
+		}), want: map[string]Status{"secret.mode": Missing}},
+		"secret empty": {setup: then(func(t *testing.T, home string) {
+			write(t, filepath.Join(home, ".crew", "p", "secret"), "", 0o600)
+		}), want: map[string]Status{"secret.file": Missing}},
+		"repo not git": {setup: func(t *testing.T, home string) {
+			d := mk(t, filepath.Join(home, ".crew", "p"))
+			write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, filepath.Join(home, "nope"), filepath.Join(d, "secret")), 0o600)
+			write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+		}, want: map[string]Status{"config.repo": Missing, "secret.file": Missing}},
+		"detached HEAD": {setup: then(func(t *testing.T, home string) {
+			exec.Command("git", "-C", filepath.Join(home, "code"), "checkout", "-q", "--detach").Run()
+		}), want: map[string]Status{"config.branch": Missing}},
+		"no git identity": {setup: then(func(t *testing.T, home string) {
+			exec.Command("git", "-C", filepath.Join(home, "code"), "config", "--unset", "user.email").Run()
+		}), env: []string{"GIT_CONFIG_GLOBAL=/dev/null"}, want: map[string]Status{"config.identity": Missing}},
+		"orphaned job": {setup: then(func(t *testing.T, home string) {
+			d := mk(t, filepath.Join(home, ".crew", "p", "jobs", "20261201", "000000-x-run-001"))
+			write(t, filepath.Join(d, ".running"), "999999\n", 0o644)
+		}), want: map[string]Status{"config.job": Warn}},
+		"sbx stale":   {setup: valid, env: []string{"FAKE_STALE=1"}, want: map[string]Status{"sbx.stale": Missing}},
+		"sbx newer":   {setup: valid, env: []string{"FAKE_VERSION=0.60.0"}, want: map[string]Status{"sbx.version": OK, "sbx.tested": Warn}},
+		"sbx too old": {setup: valid, env: []string{"FAKE_VERSION=0.30.0"}, want: map[string]Status{"sbx.version": Missing}},
+		"crew linked": {setup: then(func(t *testing.T, home string) {
+			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\n# written by crew link\n", 0o755)
+		}), want: map[string]Status{"plugin.path": OK}},
+		"foreign crew": {setup: then(func(t *testing.T, home string) {
+			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\necho mine\n", 0o755)
+		}), want: map[string]Status{"plugin.path": Warn}},
+		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
+			want: map[string]Status{"sbx.template": OK}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			home, _ := filepath.EvalSymlinks(t.TempDir())
+			t.Setenv("HOME", home)
+			for _, e := range c.env {
+				k, v, _ := strings.Cut(e, "=")
+				t.Setenv(k, v)
+			}
+			c.setup(t, home)
+			testutil.FakeSbx(t, home)
+			rp := Run(Options{Project: "p", Root: root, Out: io.Discard})
+			for id, want := range c.want {
+				if got, ok := rp.Status(id); !ok || got != want {
+					t.Errorf("%s: got %v (reported %v), want %v", id, got, ok, want)
+				}
+			}
+			if _, ok := rp.Status("sbx.stale"); ok && c.want["sbx.stale"] != Missing {
+				t.Error("sbx reported stale")
+			}
+		})
+	}
+}
+
+// The exit code is 1 exactly when a check is MISSING.
+func TestCode(t *testing.T) {
+	if (Report{[]Finding{{"a", OK}, {"b", Warn}}}).Code() != 0 || (Report{[]Finding{{"a", OK}, {"b", Missing}}}).Code() != 1 {
+		t.Fatal("Code")
+	}
+}
+
+func fill(tpl, home, repo, secret string) string {
+	r := strings.NewReplacer("<project>", "p", "<home>", home, "<absolute path to the code repo>", repo, "<secret file>", secret)
+	return r.Replace(tpl)
+}
+
+func mk(t *testing.T, d string) string {
+	t.Helper()
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func write(t *testing.T, f, s string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(f, []byte(s), mode); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(f, mode)
+}

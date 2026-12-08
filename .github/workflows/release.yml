@@ -1,0 +1,25 @@
+# A tag v<version> matching plugin.json releases the crew binaries and their SHA256SUMS, which bin/crew fetches.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: tag matches plugin.json
+        run: test "v$(jq -r .version .claude-plugin/plugin.json)" = "$GITHUB_REF_NAME"
+      - run: make -C go check dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "crew-agent $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

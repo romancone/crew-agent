@@ -1,0 +1,11 @@
+{
+  "name": "crew-agent",
+  "version": "0.3.0",
+  "description": "Runs an implementation agent in a Docker Sandbox microVM: a private clone of the code repo, read-only task and reference mounts, and the model credential held by the host's credential proxy, never inside the VM.",
+  "author": {
+    "name": "Conetech"
+  },
+  "repository": "https://github.com/romancone/crew-agent",
+  "license": "MIT",
+  "keywords": ["agent", "docker-sandbox", "sbx", "claude-code"]
+}

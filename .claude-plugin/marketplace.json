@@ -1,0 +1,14 @@
+{
+  "name": "crew",
+  "description": "Docker Sandbox agent runtime for an orchestrating Claude Code session.",
+  "owner": {
+    "name": "Conetech"
+  },
+  "plugins": [
+    {
+      "name": "crew-agent",
+      "source": "./",
+      "description": "Runs a coding agent in a Docker Sandbox microVM on a private clone of your repository, with the model token held on the host."
+    }
+  ]
+}

@@ -1,0 +1,265 @@
+// Package runspec reads ~/.crew/<project>/agent.runspec: Docker Sandboxes
+// environment-file keys (sbxenv.yaml) plus crew's own crew_* args.
+package runspec
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// DefaultTemplate is the sandbox image when the runspec pins none.
+const DefaultTemplate = "docker.io/docker/sandbox-templates:claude-code"
+
+// SecretKind names the one source of the model token.
+type SecretKind int
+
+const (
+	SecretNone     SecretKind = iota
+	SecretFile                // command: cat '<file>'
+	SecretKeychain            // command: /usr/bin/security find-generic-password -s S -a A -w
+	SecretOnePass             // ref: op://…
+)
+
+// Secret is the runspec's one secret source.
+type Secret struct {
+	Kind    SecretKind
+	File    string
+	Service string
+	Account string
+	Ref     string
+}
+
+// Spec is a runspec with crew's defaults applied.
+type Spec struct {
+	CodeRepo   string
+	Template   string
+	Memory     string
+	CPUs       string
+	MaxTurns   string
+	MaxWall    string
+	MaxIdle    string
+	JobDir     string
+	SignalFile string
+	Secret     Secret
+	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
+	Flat map[string]string
+}
+
+var (
+	bashRunspec = regexp.MustCompile(`(?m)^(export )?[A-Z_]+=`)
+	catQuoted   = regexp.MustCompile(`^cat '([^']+)'$`)
+	catBare     = regexp.MustCompile(`^cat ([^ '"]+)$`)
+	keychainCmd = regexp.MustCompile(`^(/usr/bin/)?security find-generic-password -s ([^ ]+) -a ([^ ]+) -w$`)
+	memoryOK    = regexp.MustCompile(`^[0-9]+[mMgG]$`)
+	cpusOK      = regexp.MustCompile(`^[1-9][0-9]*$`)
+)
+
+// Reason names why a runspec was refused; tests check it, never the message.
+type Reason string
+
+const (
+	BashRunspec  Reason = "bash-runspec"
+	BadYAML      Reason = "bad-yaml"
+	LiteralToken Reason = "literal-token"
+	BadCommand   Reason = "bad-command"
+	TwoSecrets   Reason = "two-secrets"
+)
+
+// Error is a refused runspec.
+type Error struct {
+	Reason Reason
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+func refuse(r Reason, f string, a ...any) error { return &Error{r, fmt.Sprintf(f, a...)} }
+
+// Load reads the runspec at path; home is the project's ~/.crew/<project> for the defaults.
+func Load(path, home string) (*Spec, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(path, data, home)
+}
+
+// Parse reads runspec bytes; name is used in errors.
+func Parse(name string, data []byte, home string) (*Spec, error) {
+	if bashRunspec.Match(data) {
+		return nil, refuse(BashRunspec, "%s is a bash runspec from crew-agent ≤ 0.1.7 — move it aside and run crew setup (an existing secret file is kept)", name)
+	}
+	flat, err := Flatten(data)
+	if err != nil {
+		return nil, refuse(BadYAML, "%s: %v", name, err)
+	}
+	s := &Spec{Flat: flat}
+	sources := 0
+	for k, v := range flat {
+		switch {
+		case k == "workspace.path":
+			s.CodeRepo = v
+		case k == "sandboxOptions.template":
+			s.Template = v
+		case k == "sandboxOptions.cpus":
+			s.CPUs = v
+		case k == "sandboxOptions.memory":
+			s.Memory = v
+		case k == "args.crew_maxTurns.default":
+			s.MaxTurns = v
+		case k == "args.crew_maxWall.default":
+			s.MaxWall = v
+		case k == "args.crew_maxIdle.default":
+			s.MaxIdle = v
+		case k == "args.crew_jobDir.default":
+			s.JobDir = v
+		case k == "args.crew_signalFile.default":
+			s.SignalFile = v
+		case isSecretKey(k, "value"):
+			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
+		case isSecretKey(k, "ref"):
+			sources++
+			s.Secret = Secret{Kind: SecretOnePass, Ref: v}
+		case isSecretKey(k, "command"):
+			sources++
+			if m := catQuoted.FindStringSubmatch(v); m != nil {
+				s.Secret = Secret{Kind: SecretFile, File: m[1]}
+			} else if m := catBare.FindStringSubmatch(v); m != nil {
+				s.Secret = Secret{Kind: SecretFile, File: m[1]}
+			} else if m := keychainCmd.FindStringSubmatch(v); m != nil {
+				s.Secret = Secret{Kind: SecretKeychain, Service: m[2], Account: m[3]}
+			} else {
+				return nil, refuse(BadCommand, "%s: %s — the command is one of: cat '<file>', /usr/bin/security find-generic-password -s <service> -a <account> -w", name, k)
+			}
+		}
+	}
+	if sources > 1 {
+		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
+	}
+	def(&s.JobDir, filepath.Join(home, "jobs"))
+	def(&s.SignalFile, filepath.Join(home, "signal"))
+	def(&s.MaxTurns, "300")
+	def(&s.MaxWall, "6h")
+	def(&s.MaxIdle, "30m")
+	def(&s.Template, DefaultTemplate)
+	def(&s.Memory, "2g")
+	return s, nil
+}
+
+// SizeOK reports whether the VM size is one sbx create takes.
+func (s *Spec) SizeOK() bool {
+	return memoryOK.MatchString(s.Memory) && (s.CPUs == "" || cpusOK.MatchString(s.CPUs))
+}
+
+// SizeArgs are the sbx create flags for the VM size; no cpus is sbx's own default, every host CPU.
+func (s *Spec) SizeArgs() []string {
+	a := []string{"--memory", s.Memory}
+	if s.CPUs != "" {
+		a = append(a, "--cpus", s.CPUs)
+	}
+	return a
+}
+
+// Flatten returns every non-empty scalar of a YAML mapping as <dotted.key> → value.
+// Sequences are skipped: no key crew reads is a list.
+func Flatten(data []byte) (map[string]string, error) {
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return map[string]string{}, nil
+		}
+		return nil, err
+	}
+	out := map[string]string{}
+	if len(doc.Content) == 0 {
+		return out, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("not a mapping at the top level")
+	}
+	walk(root, "", out)
+	return out, nil
+}
+
+func walk(n *yaml.Node, prefix string, out map[string]string) {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i].Value, n.Content[i+1]
+		if prefix != "" {
+			k = prefix + "." + k
+		}
+		for v.Kind == yaml.AliasNode {
+			v = v.Alias
+		}
+		switch v.Kind {
+		case yaml.MappingNode:
+			walk(v, k, out)
+		case yaml.ScalarNode:
+			if v.Tag != "!!null" && v.Value != "" {
+				out[k] = v.Value
+			}
+		}
+	}
+}
+
+func isSecretKey(k, leaf string) bool {
+	p := strings.Split(k, ".")
+	return len(p) == 3 && p[0] == "secrets" && p[2] == leaf
+}
+
+func def(p *string, v string) {
+	if *p == "" {
+		*p = v
+	}
+}
+
+// Retarget returns the runspec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
+// so jobs and the signal default to the directory the result is written to.
+func Retarget(data []byte, repo string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("not a mapping at the top level")
+	}
+	root := doc.Content[0]
+	ws := child(root, "workspace")
+	if ws == nil {
+		ws = &yaml.Node{Kind: yaml.MappingNode}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "workspace"}, ws)
+	}
+	if p := child(ws, "path"); p != nil {
+		p.Value, p.Style = repo, 0
+	} else {
+		ws.Content = append(ws.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "path"}, &yaml.Node{Kind: yaml.ScalarNode, Value: repo})
+	}
+	if args := child(root, "args"); args != nil {
+		for i := 0; i+1 < len(args.Content); {
+			if k := args.Content[i].Value; k == "crew_jobDir" || k == "crew_signalFile" {
+				args.Content = append(args.Content[:i], args.Content[i+2:]...)
+				continue
+			}
+			i += 2
+		}
+	}
+	return yaml.Marshal(&doc)
+}
+
+func child(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}

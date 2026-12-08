@@ -1,0 +1,29 @@
+#!/bin/sh
+# crew — runs this host's bin/<os>-<arch>/crew: built by `make -C go build`, else fetched once from the release of plugin.json's version and checked against its SHA256SUMS.
+set -e
+d=$(cd "$(dirname "$0")" && pwd)
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) p=darwin-arm64 ;;
+  Linux-x86_64) p=linux-amd64 ;;
+  *) echo "crew: no binary for $(uname -s)-$(uname -m)" >&2; exit 2 ;;
+esac
+b="$d/$p/crew"
+if [ ! -x "$b" ]; then
+  m="$d/../.claude-plugin/plugin.json"
+  r=$(sed -n 's/^ *"repository": *"\(.*\)",*$/\1/p' "$m")
+  v=$(sed -n 's/^ *"version": *"\(.*\)",*$/\1/p' "$m")
+  u="$r/releases/download/v$v"
+  t="$d/.fetch-$$"
+  trap 'rm -rf "$t"' EXIT
+  mkdir -p "$t" "$d/$p"
+  echo "crew: fetching crew $v for $p from $u" >&2
+  curl -fsSL -o "$t/crew" "$u/crew-$p" && curl -fsSL -o "$t/SHA256SUMS" "$u/SHA256SUMS" || { echo "crew: download failed: $u" >&2; exit 2; }
+  want=$(awk -v f="crew-$p" '$2 == f {print $1}' "$t/SHA256SUMS")
+  got=$( (sha256sum "$t/crew" 2>/dev/null || shasum -a 256 "$t/crew") | cut -d' ' -f1)
+  [ -n "$want" ] && [ "$want" = "$got" ] || { echo "crew: crew-$p does not match SHA256SUMS — nothing installed" >&2; exit 2; }
+  chmod 755 "$t/crew"
+  mv "$t/crew" "$b"
+  rm -rf "$t"
+  trap - EXIT
+fi
+exec "$b" "$@"

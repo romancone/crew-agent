@@ -1,0 +1,365 @@
+// Package agent runs one agent job in a Docker Sandbox: spawn, the job's monitor (watch), collect, cancel and reconcile — CONTRACT.md.
+package agent
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"crew-agent/internal/agentenv"
+	"crew-agent/internal/doctor"
+	"crew-agent/internal/job"
+	"crew-agent/internal/osx"
+	"crew-agent/internal/project"
+	"crew-agent/internal/runspec"
+	"crew-agent/internal/sbx"
+	"crew-agent/internal/shell"
+)
+
+// Reason names why a spawn, cancel or watch was refused; tests check it, never the message.
+type Reason string
+
+const (
+	Usage          Reason = "usage"
+	Project        Reason = "project"
+	Runspec        Reason = "runspec"
+	LockHeld       Reason = "lock-held"
+	TaskMissing    Reason = "task-missing"
+	NoType         Reason = "no-type"
+	BadN           Reason = "bad-n"
+	ReadMissing    Reason = "read-missing"
+	RepoNotGit     Reason = "repo-not-git"
+	LinkedWorktree Reason = "linked-worktree"
+	Detached       Reason = "detached"
+	NoIdentity     Reason = "no-identity"
+	BadLimits      Reason = "bad-limits"
+	BadSize        Reason = "bad-size"
+	EnvIncomplete  Reason = "env-incomplete"
+	NoSecret       Reason = "no-secret"
+	SecretMounted  Reason = "secret-mounted"
+	JobRunning     Reason = "job-running"
+	SandboxSetup   Reason = "sandbox-setup"
+	JobDirMissing  Reason = "job-dir-missing"
+	NoMonitor      Reason = "no-monitor"
+	CancelTimeout  Reason = "cancel-timeout"
+)
+
+// Refused is a spawn or cancel that did not happen; the caller exits 2 with its message.
+type Refused struct {
+	Reason Reason
+	Msg    string
+}
+
+func (e *Refused) Error() string { return e.Msg }
+
+func refuse(r Reason, f string, a ...any) error { return &Refused{r, "ERROR: " + fmt.Sprintf(f, a...)} }
+
+// SpawnOptions are crew spawn's arguments.
+type SpawnOptions struct {
+	Project string
+	Task    string
+	Reads   []string
+	N       string
+	Root    string    // the plugin root
+	Self    string    // this binary, started again as crew watch
+	Stderr  io.Writer // reconcile notices
+}
+
+// Job is a spawned job: its directory and its sandbox.
+type Job struct{ Dir, Sandbox string }
+
+var (
+	typeRe  = regexp.MustCompile(`(?m)^Type: *(feature|refactor|bugfix|investigation) *$`)
+	nRe     = regexp.MustCompile(`^[0-9]{3}$`)
+	wallRe  = regexp.MustCompile(`^[0-9]+[smh]$`)
+	turnsRe = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// env is a loaded project.
+type env struct {
+	p    project.Project
+	spec *runspec.Spec
+}
+
+func load(name string) (*env, error) {
+	n, err := project.Resolve(name)
+	if err != nil {
+		return nil, refuse(Project, "%v", err)
+	}
+	p := project.New(n)
+	s, err := p.Load()
+	if err != nil {
+		return nil, refuse(Runspec, "%v", err)
+	}
+	return &env{p, s}, nil
+}
+
+// lock takes the project lock: mkdir is atomic everywhere; a dead owner's lock is taken over.
+func (e *env) lock() (func(), error) {
+	l := filepath.Join(e.spec.JobDir, ".lock")
+	if os.Mkdir(l, 0o755) != nil {
+		owner, err := os.ReadFile(filepath.Join(l, "pid"))
+		if err != nil { // a lock is created a moment before its pid is written
+			time.Sleep(time.Second)
+			owner, _ = os.ReadFile(filepath.Join(l, "pid"))
+		}
+		if osx.PIDAlive(string(owner)) {
+			return nil, refuse(LockHeld, "another crew spawn (pid %s) holds %s", strings.TrimSpace(string(owner)), l)
+		}
+		os.RemoveAll(l)
+		if err := os.Mkdir(l, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	os.WriteFile(filepath.Join(l, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	return func() { os.RemoveAll(l) }, nil
+}
+
+// reconcile closes every .running whose monitor is dead as an orphaned job.
+func (e *env) reconcile(w io.Writer) {
+	for _, f := range job.RunningFiles(e.spec.JobDir) {
+		pid, _ := os.ReadFile(f)
+		if osx.PIDAlive(string(pid)) {
+			continue
+		}
+		d := filepath.Dir(f)
+		if job.Finished(d) {
+			os.Remove(f)
+			continue
+		}
+		Collect(e.p.Name, e.spec.CodeRepo, d) // error.log names a kept sandbox; the orphan is closed either way
+		job.Finish(d, "orphaned", e.spec.SignalFile)
+		fmt.Fprintf(w, "reconciled orphaned job: %s\n", d)
+	}
+}
+
+// prepare loads the project, takes the lock and reconciles; the returned func releases the lock.
+func prepare(name string, w io.Writer) (*env, func(), error) {
+	e, err := load(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	os.MkdirAll(e.spec.JobDir, 0o755)
+	os.MkdirAll(filepath.Dir(e.spec.SignalFile), 0o755)
+	unlock, err := e.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	e.reconcile(w)
+	return e, unlock, nil
+}
+
+func realpath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	a, _ := filepath.Abs(p)
+	return a
+}
+
+// Spawn validates, creates the sandbox, starts the job's monitor and returns the job.
+func Spawn(o SpawnOptions) (*Job, error) {
+	if o.Stderr == nil {
+		o.Stderr = os.Stderr
+	}
+	e, unlock, err := prepare(o.Project, o.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	s := e.spec
+	if o.Task == "" || o.N == "" {
+		return nil, refuse(Usage, "Usage: crew spawn [--project <name>] --task <file> [--read <dir>]... <N>")
+	}
+	task, err := os.ReadFile(o.Task)
+	if err != nil {
+		return nil, refuse(TaskMissing, "task file not found: %s", o.Task)
+	}
+	if !typeRe.Match(task) {
+		return nil, refuse(NoType, "task file has no valid 'Type:' line (feature|refactor|bugfix|investigation): %s", o.Task)
+	}
+	if !nRe.MatchString(o.N) {
+		return nil, refuse(BadN, "attempt number must be three digits, got '%s'", o.N)
+	}
+	for _, d := range o.Reads {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			return nil, refuse(ReadMissing, "--read directory not found: %s", d)
+		}
+	}
+	repo := s.CodeRepo
+	if repo == "" || !shell.Ok("git", "-C", repo, "rev-parse", "--is-inside-work-tree") {
+		return nil, refuse(RepoNotGit, "CODE_REPO is not a git checkout: %s", orUnset(repo))
+	}
+	if fi, err := os.Stat(filepath.Join(repo, ".git")); err == nil && !fi.IsDir() {
+		return nil, refuse(LinkedWorktree, "CODE_REPO is a linked worktree — sbx --clone needs the main working tree")
+	}
+	if b, _ := shell.Git(repo, "branch", "--show-current"); b == "" {
+		return nil, refuse(Detached, "CODE_REPO is on a detached HEAD — check out the target branch")
+	}
+	gname, _ := shell.Git(repo, "config", "user.name")
+	gmail, _ := shell.Git(repo, "config", "user.email")
+	if gname == "" || gmail == "" {
+		return nil, refuse(NoIdentity, "no git identity for %s — set user.name and user.email; the agent's commits carry them", repo)
+	}
+	if !wallRe.MatchString(s.MaxWall) || !wallRe.MatchString(s.MaxIdle) || !turnsRe.MatchString(s.MaxTurns) {
+		return nil, refuse(BadLimits, "MAX_WALL and MAX_IDLE must be <n>s|m|h and MAX_TURNS an integer (got %s, %s, %s)", s.MaxWall, s.MaxIdle, s.MaxTurns)
+	}
+	if !s.SizeOK() {
+		return nil, refuse(BadSize, "sandboxOptions.memory must be <n>m|g and cpus a positive integer (got %s, %s)", s.Memory, orUnset(s.CPUs))
+	}
+	url := agentenv.Value(e.p.AgentEnv, "ANTHROPIC_BASE_URL")
+	if url == "" || strings.Contains(url, "<") || agentenv.Value(e.p.AgentEnv, "AGENT_MODEL") == "" {
+		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.AgentEnv)
+	}
+	secretArgs := doctor.SecretArgs(s.Secret)
+	if secretArgs == nil {
+		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.Runspec)
+	}
+	taskFile := realpath(o.Task)
+	secret := "/nonexistent"
+	if s.Secret.File != "" {
+		secret = realpath(s.Secret.File)
+	}
+	for _, d := range append([]string{filepath.Dir(o.Task)}, o.Reads...) {
+		if strings.HasPrefix(secret, realpath(d)+"/") {
+			return nil, refuse(SecretMounted, "%s contains SECRET_FILE — it would be mounted into the sandbox", d)
+		}
+	}
+	if live := job.RunningFiles(s.JobDir); len(live) > 0 {
+		return nil, refuse(JobRunning, "a job is running: %s — one job at a time", filepath.Dir(live[0]))
+	}
+
+	// the job id is the spawn time in UTC; the sandbox name derives from it
+	now := time.Now().UTC()
+	name := strings.TrimSuffix(filepath.Base(taskFile), ".md")
+	dir := filepath.Join(s.JobDir, now.Format("20060102"), now.Format("150405")+"-"+name+"-run-"+o.N)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	running := filepath.Join(dir, ".running")
+	// from here an interrupted spawn is an orphaned job, reconciled by the next one
+	os.WriteFile(running, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	sb := job.Sandbox(e.p.Name, dir)
+	mounts := []string{repo, filepath.Dir(taskFile) + ":ro"}
+	watchArgs := []string{"watch", "--project", e.p.Name, "--task", taskFile}
+	for _, d := range o.Reads {
+		d = realpath(d)
+		watchArgs = append(watchArgs, "--read", d)
+		if !contains(mounts, d+":ro") {
+			mounts = append(mounts, d+":ro")
+		}
+	}
+	mounts = append(mounts, dir, o.Root+":ro")
+
+	setup := ""
+	fail := func(msg string) (*Job, error) {
+		ls := strings.Split(strings.TrimRight(setup, "\n"), "\n")
+		if len(ls) > 5 {
+			ls = ls[len(ls)-5:]
+		}
+		m := "ERROR: " + msg + "\n" + strings.Join(ls, "\n")
+		if sbx.Exists(sb) && !sbx.Ok("rm", "--force", sb) {
+			m += "\nsandbox " + sb + " not removed — the next crew spawn reconciles it"
+		} else {
+			os.RemoveAll(dir)
+		}
+		return nil, &Refused{SandboxSetup, m}
+	}
+	host, port := agentenv.Host(url), agentenv.Port(url)
+	create := append([]string{"create", "--name", sb, "-t", s.Template}, s.SizeArgs()...)
+	create = append(append(create, "--clone", "claude"), mounts...)
+	if setup, err = sbx.Combined(create...); err != nil {
+		return fail("sandbox create failed")
+	}
+	if setup, err = sbx.Combined("policy", "allow", "network", "--sandbox", sb, host+":"+port); err != nil {
+		return fail("network allow rule failed for " + host + ":" + port)
+	}
+	sec := append([]string{"secret", "set-custom", "--sandbox", sb, "--host", host, "--env", "ANTHROPIC_AUTH_TOKEN"}, secretArgs...)
+	if setup, err = sbx.Combined(append(sec, "--refresh", "on-demand")...); err != nil {
+		return fail("secret registration failed")
+	}
+	ph := sbx.Placeholder(setup)
+	if ph == "" {
+		return fail("no placeholder issued for the secret — the locator did not resolve")
+	}
+
+	log, err := openLog(dir)
+	if err != nil {
+		return fail(err.Error())
+	}
+	cmd := exec.Command(o.Self, append(watchArgs, dir)...)
+	cmd.Env = append(os.Environ(), "AGENT_TOKEN_PLACEHOLDER="+ph, "AGENT_SPAWN_TS="+strconv.FormatInt(now.Unix(), 10))
+	cmd.Stdout, cmd.Stderr = log, log
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		log.Close()
+		return fail("monitor did not start: " + err.Error())
+	}
+	log.Close()
+	// a monitor that already finished removed it — never recreate
+	if _, err := os.Stat(running); err == nil {
+		os.WriteFile(running, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644)
+	}
+	cmd.Process.Release()
+	return &Job{dir, sb}, nil
+}
+
+// Cancel stops a running job through its monitor and waits ≤ 180 s for its marker.
+func Cancel(projectName, dir string, w io.Writer) (string, error) {
+	e, unlock, err := prepare(projectName, w)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	_ = e
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", refuse(JobDirMissing, "job dir not found: %s", dir)
+	}
+	if job.Finished(dir) {
+		return "already finished: " + dir, nil
+	}
+	monitor, _ := os.ReadFile(filepath.Join(dir, ".running"))
+	pid := strings.TrimSpace(string(monitor))
+	if !osx.PIDAlive(pid) {
+		return "", refuse(NoMonitor, "no live monitor and no marker for %s", dir)
+	}
+	n, _ := strconv.Atoi(pid)
+	terminate(n)
+	for i := 0; i < 36; i++ {
+		if job.Finished(dir) {
+			return "cancelled: " + dir, nil
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return "", refuse(CancelTimeout, "monitor %s has not finished 180 s after TERM — see %s/error.log", pid, dir)
+}
+
+func openLog(dir string) (*os.File, error) {
+	return os.OpenFile(filepath.Join(dir, "error.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+}
+
+func contains(a []string, s string) bool {
+	for _, x := range a {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func orUnset(s string) string {
+	if s == "" {
+		return "unset"
+	}
+	return s
+}
+
+// ErrUsage is returned for a malformed command line.
+var ErrUsage = errors.New("usage")

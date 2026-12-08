@@ -1,0 +1,3 @@
+# Built binaries: make -C go build writes bin/<os>-<arch>/crew, make -C go dist writes dist/; releases carry them.
+/bin/*/
+/dist/
