@@ -1,0 +1,4 @@
+# Review pull requests to dev, where every change lands, as well as release pull requests to main.
+reviews:
+  auto_review:
+    base_branches: ["dev"]
