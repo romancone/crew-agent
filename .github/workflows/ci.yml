@@ -1,10 +1,10 @@
-# Unit tests on Linux and macOS.
+# Unit tests on Linux and macOS; on a pull request, a change to go/ must bump the version.
 name: ci
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -27,3 +27,21 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
       - run: make check
+
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: a change to go/ bumps the version
+        run: |
+          base="origin/$GITHUB_BASE_REF"
+          if ! git diff --quiet "$base" HEAD -- go && [ "$(git show "$base:.claude-plugin/plugin.json" | jq -r .version)" = "$(jq -r .version .claude-plugin/plugin.json)" ]; then
+            echo "::error::go/ changed — bump version in .claude-plugin/plugin.json"
+            exit 1
+          fi

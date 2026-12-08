@@ -39,9 +39,15 @@ claude --plugin-dir .
 
 CI (`.github/workflows/ci.yml`) runs `make check` on Linux and macOS.
 
-## Release
+## Branches and releases
 
-The release is the commit that bumps `version` in `plugin.json`, tagged `v<version>`: the tag's workflow attaches both binaries and `SHA256SUMS` to a GitHub release, which the shim fetches. Tag before users update — a version without its release has no binary. Claude Code updates installed copies only when that string changes. After an update, restart any session that spawns agents. Every job's `output.md` records the plugin version, the image and the `sbx` version.
+- **`dev` takes every change**, as a pull request. **`main` is what users install**, and changes only by a release pull request from `dev`.
+- **A change to `go/` bumps `version`** in `plugin.json` in the same pull request; CI fails otherwise, because each version's binaries are built once.
+- **No tag is pushed by hand.** A push to `dev` with a new version publishes the GitHub pre-release `v<version>`, with both binaries and `SHA256SUMS`, which the shim fetches. Merging the release pull request into `main` promotes it to the latest release.
+- **`<owner>/crew-agent@dev`** as the marketplace installs the development channel.
+- **`.github/ruleset.json`** holds `dev` and `main` to pull requests with passing checks; a maintainer applies it once with `gh api repos/{owner}/{repo}/rulesets --input .github/ruleset.json`.
+
+Claude Code updates installed copies only when the version changes. After an update, restart any session that spawns agents. Every job's `output.md` records the plugin version, the image and the `sbx` version.
 
 ## How a job runs
 
@@ -108,7 +114,7 @@ Put a stand-in `claude` script in a directory, pass it with `--read`, and put th
 - **The contract comes first.** A need that is not in `CONTRACT.md` changes the contract before any code.
 - **No orchestrator in the plugin.** Nothing here names an orchestrator's commands, files or records. The agent is "the Agent" and whoever calls `crew spawn` is "the Orchestrator".
 - **No secret is read or printed**, except by `crew setup` and `crew secret`, which read the token blind and write it to the secret file. Checks prove the credential proxy with a dummy value.
-- **No client content.** Paths, hosts, models and projects are placeholders in every template and doc: this plugin will be public.
+- **No client content.** Paths, hosts, models and projects are placeholders in every template and doc: this plugin is public.
 - **Test as the user who will spawn.** `sbx` state is per user:
 
 ```bash

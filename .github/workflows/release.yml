@@ -1,25 +1,43 @@
-# A tag v<version> matching plugin.json releases the crew binaries and their SHA256SUMS, which bin/crew fetches.
+# A push to dev with a new version publishes the pre-release v<version>: both binaries and SHA256SUMS, which bin/crew fetches.
+# A push to main promotes that pre-release to the latest release, or releases a version dev never had.
 name: release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main, dev]
 
 permissions:
   contents: write
 
+concurrency: release
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
-      - name: tag matches plugin.json
-        run: test "v$(jq -r .version .claude-plugin/plugin.json)" = "$GITHUB_REF_NAME"
-      - run: make -C go check dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "crew-agent $GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: release, promote, or check the released binaries still match go/
+        run: |
+          tag="v$(jq -r .version .claude-plugin/plugin.json)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            if ! git diff --quiet "$tag" HEAD -- go; then
+              echo "::error::go/ changed since $tag was released — bump version in .claude-plugin/plugin.json"
+              exit 1
+            fi
+            if [ "$GITHUB_REF_NAME" = main ] && [ "$(gh release view "$tag" --json isPrerelease -q .isPrerelease)" = true ]; then
+              gh release edit "$tag" --prerelease=false --latest
+            fi
+            exit 0
+          fi
+          make -C go check dist
+          pre=""
+          if [ "$GITHUB_REF_NAME" = dev ]; then pre="--prerelease"; fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" $pre --title "$tag" --notes "crew-agent $tag"
