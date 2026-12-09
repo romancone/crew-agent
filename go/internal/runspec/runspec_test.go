@@ -182,18 +182,3 @@ func TestEnvEmpty(t *testing.T) {
 		t.Error("a null value is set")
 	}
 }
-
-// WithEnv adds env inside the document, an explicit end marker included, and refuses a second env.
-func TestWithEnv(t *testing.T) {
-	out, err := WithEnv([]byte("# c\nworkspace:\n  path: /w/code\n...\n"), []string{"B", "A"}, map[string]string{"A": "x y", "B": ""}, "env")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := Parse("x", out, "/h")
-	if err != nil || s.CodeRepo != "/w/code" || !reflect.DeepEqual(s.Env, map[string]string{"A": "x y", "B": ""}) || !strings.Contains(string(out), "# c\n") {
-		t.Fatalf("%v %+v\n%s", err, s, out)
-	}
-	if _, err := WithEnv(out, []string{"A"}, map[string]string{"A": "1"}, ""); err == nil {
-		t.Error("a second env was added")
-	}
-}

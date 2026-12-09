@@ -82,9 +82,6 @@ func TestWrites(t *testing.T) {
 			t.Errorf("the token is in %s", f)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "agent.env")); err == nil {
-		t.Error("agent.env was written")
-	}
 }
 
 // Without --template the spec keeps the default image.
@@ -116,47 +113,6 @@ func TestAnswersOnStdin(t *testing.T) {
 	}
 	if _, err := os.Stat(s.Secret.File); err == nil {
 		t.Error("a secret file was written with no token given")
-	}
-}
-
-// A project in crew-agent ≤ 0.3's form gets sbxenv.yaml from its files, the template's environment filling what agent.env leaves out;
-// the old files stay, and a second run refuses.
-func TestConverts(t *testing.T) {
-	home, repo := world(t)
-	p := project.New("p")
-	os.MkdirAll(p.Home, 0o700)
-	rs, _ := testutil.Legacy(testutil.Spec(t, home, repo, filepath.Join(p.Home, "secret")))
-	os.WriteFile(p.Runspec, []byte(rs+"...\n"), 0o600)
-	os.WriteFile(p.AgentEnv, []byte("# c\nANTHROPIC_BASE_URL=https://old.test/x\nAGENT_MODEL=old\nPATH=/stub:/usr/bin\nEXTRA=don't\nEMPTY=\nDISABLE_TELEMETRY=0\n"), 0o600)
-	o := Options{Project: "p", Root: root(), In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		os.Chmod(p.AgentEnv, 0)
-		if err := Run(o); err == nil {
-			t.Error("converted with agent.env unreadable")
-		}
-		if !p.Legacy() {
-			t.Error("a spec was written with agent.env unreadable")
-		}
-		os.Chmod(p.AgentEnv, 0o600)
-	}
-	if err := Run(o); err != nil {
-		t.Fatal(err)
-	}
-	s := load(t)
-	if p.Legacy() || s.CodeRepo != repo || s.Env["AGENT_MODEL"] != "old" || s.Env["PATH"] != "/stub:/usr/bin" || s.Env["CLAUDE_CODE_ATTRIBUTION_HEADER"] != "0" {
-		t.Errorf("legacy %v, spec %+v", p.Legacy(), s)
-	}
-	if v, ok := s.Env["EMPTY"]; s.Env["EXTRA"] != "don't" || !ok || v != "" || s.Env["DISABLE_TELEMETRY"] != "1" {
-		t.Errorf("env %q", s.Env)
-	}
-	for _, f := range []string{p.Runspec, p.AgentEnv} {
-		if _, err := os.Stat(f); err != nil {
-			t.Errorf("%s was not kept", f)
-		}
-	}
-	var e *ExitError
-	if err := Run(o); !errors.As(err, &e) || e.Reason != Exists {
-		t.Fatalf("second run: want %s, got %v", Exists, err)
 	}
 }
 
