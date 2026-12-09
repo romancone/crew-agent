@@ -357,7 +357,7 @@ func convert(o Options, p project.Project) error {
 	if err := osx.WriteFile(p.Spec, spec); err != nil {
 		return err
 	}
-	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it to go back to them\n\n", p.Spec)
+	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it, with no job running, to go back to them\n\n", p.Spec)
 	doctor.Run(doctor.Options{Project: p.Name, Root: o.Root, Out: o.Out})
 	return nil
 }

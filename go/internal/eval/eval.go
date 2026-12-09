@@ -3,8 +3,10 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,8 +270,12 @@ func derive(name string) (string, error) {
 		}
 	}
 	for _, old := range []string{ep.Spec, ep.Runspec, ep.AgentEnv} {
-		if old != files[0].path && old != files[len(files)-1].path {
-			os.Remove(old)
+		if old == files[0].path || old == files[len(files)-1].path {
+			continue
+		}
+		// a spec left behind would be read in place of the old form just written
+		if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
 	}
 	return ename, nil
