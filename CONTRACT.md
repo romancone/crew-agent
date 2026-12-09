@@ -11,14 +11,14 @@ One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' 
 | `workspace.path` | the repository the agent works on (`CODE_REPO` below) | |
 | `secrets.<name>` | exactly one: `command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `ref` (a 1Password `op://` reference) | |
 | `env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` — literal strings, passed into the sandbox verbatim; never `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` | any other variable, such as `CLAUDE_CODE_*` and `API_TIMEOUT_MS` |
-| `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
+| `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m\|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
 | `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`) |
 
 Without `sbxenv.yaml`, crew reads crew-agent ≤ 0.3's form instead: every key above except `env` in `agent.runspec`, and the environment as `KEY=value` lines in `agent.env`. `crew setup` on such a project writes `sbxenv.yaml` from them.
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
 
-Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `env` sets them; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
+Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `env` gives them a value; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
 
 Project resolution, for every executable: `--project <name>`, else `$PROJECT` from the environment, else the only directory under `~/.crew/`; two or more directories and none named is an error.
 

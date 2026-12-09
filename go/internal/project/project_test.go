@@ -3,6 +3,7 @@ package project
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"crew-agent/internal/runspec"
@@ -57,6 +58,25 @@ func TestUnreadableSpec(t *testing.T) {
 	}
 	if _, err := p.Load(); err == nil {
 		t.Error("an unreadable spec loaded")
+	}
+}
+
+// A spec that links to a missing file is reported, never replaced by the old files.
+func TestDanglingSpec(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := New("p")
+	os.MkdirAll(p.Home, 0o700)
+	rs, env := testutil.Legacy(testutil.Spec(t, p.Home, "/w/code", "/s"))
+	os.WriteFile(p.Runspec, []byte(rs), 0o600)
+	os.WriteFile(p.AgentEnv, []byte(env), 0o600)
+	if err := os.Symlink(p.Spec+".gone", p.Spec); err != nil {
+		t.Skip(err)
+	}
+	if p.Legacy() {
+		t.Error("a dangling spec fell back to the old form")
+	}
+	if _, err := p.Load(); err == nil || !strings.Contains(err.Error(), "link to a missing file") {
+		t.Errorf("want a dangling-link error, got %v", err)
 	}
 }
 

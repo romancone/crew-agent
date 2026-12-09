@@ -189,6 +189,11 @@ func TestRefusals(t *testing.T) {
 		"quote in path":   {func(o *Options, home, _ string) { o.SecretFile = filepath.Join(home, "a'b") }, QuoteInPath},
 		"bad template":    {func(o *Options, _, _ string) { o.Template = "x y" }, BadTemplate},
 		"project exists":  {func(o *Options, home, _ string) { exists(home) }, Exists},
+		"spec link dangles": {func(o *Options, home, _ string) {
+			d := filepath.Join(home, ".crew", "p")
+			os.MkdirAll(d, 0o700)
+			os.Symlink(filepath.Join(d, "gone"), filepath.Join(d, "sbxenv.yaml"))
+		}, Exists},
 		"linked worktree": {func(o *Options, home, repo string) {
 			wt := filepath.Join(home, "wt")
 			exec.Command("git", "-C", repo, "worktree", "add", "-q", wt).Run()

@@ -63,9 +63,9 @@ func New(name string) Project {
 }
 
 // Legacy reports whether the project is in crew-agent ≤ 0.3's form: agent.runspec and no sbxenv.yaml.
-// A spec that exists but cannot be read is not absent: loading reports it.
+// A spec that exists but cannot be read, a link to a missing file included, is not absent: loading reports it.
 func (p Project) Legacy() bool {
-	if _, err := os.Stat(p.Spec); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(p.Spec); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	_, err := os.Stat(p.Runspec)
@@ -91,6 +91,9 @@ func (p Project) EnvFile() string {
 func (p Project) Load() (*runspec.Spec, error) {
 	f := p.File()
 	if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(f); err == nil {
+			return nil, fmt.Errorf("%s is a link to a missing file — fix or remove it", f)
+		}
 		return nil, fmt.Errorf("%s not found — run: crew setup --project %s", f, p.Name)
 	} else if err != nil {
 		return nil, err

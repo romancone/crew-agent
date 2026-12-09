@@ -196,7 +196,7 @@ func Run(o Options) error {
 	userHome, _ := os.UserHomeDir()
 	p := project.New(name)
 	home := p.Home
-	if _, err := os.Stat(p.Spec); err == nil {
+	if _, err := os.Lstat(p.Spec); err == nil {
 		return refuse(Exists, "ERROR: %s exists — edit it, or remove the directory to start over", p.Spec)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -357,7 +357,7 @@ func convert(o Options, p project.Project) error {
 	if err := osx.WriteFile(p.Spec, spec); err != nil {
 		return err
 	}
-	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it, with no job running, to go back to them\n\n", p.Spec)
+	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it, with no job running or orphaned, to go back to them\n\n", p.Spec)
 	doctor.Run(doctor.Options{Project: p.Name, Root: o.Root, Out: o.Out})
 	return nil
 }
