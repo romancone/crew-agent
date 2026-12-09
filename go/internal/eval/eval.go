@@ -3,10 +3,8 @@
 package eval
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,51 +230,25 @@ func one(o Options, name string) (pass bool) {
 	return true
 }
 
-// derive writes ~/.crew/<name>/eval/: the project's spec pointed at a throwaway repository there, in the project's form.
+// derive writes ~/.crew/<name>/eval/: the project's spec pointed at a throwaway repository there.
 // The secret locator is the project's own; jobs and the signal stay inside eval/.
 func derive(name string) (string, error) {
 	src := project.New(name)
-	f := src.File()
-	legacy := f == src.Runspec // the form of the file read, not of a later look
-	data, err := os.ReadFile(f)
+	data, err := os.ReadFile(src.Spec)
 	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", f, name)
+		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.Spec, name)
 	}
 	ename := name + "/eval"
 	ep := project.New(ename)
 	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"))
 	if err != nil {
-		return "", fmt.Errorf("%s: %v", f, err)
+		return "", fmt.Errorf("%s: %v", src.Spec, err)
 	}
 	if err := os.MkdirAll(ep.Home, 0o700); err != nil {
 		return "", err
 	}
-	// every source is read before eval/ changes; each file is replaced whole, then the other form's go
-	type file struct {
-		path string
-		data []byte
-	}
-	files := []file{{ep.Spec, rs}}
-	if legacy {
-		env, err := os.ReadFile(src.AgentEnv)
-		if err != nil {
-			return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
-		}
-		files = []file{{ep.AgentEnv, env}, {ep.Runspec, rs}} // agent.runspec last: it selects the old form
-	}
-	for _, f := range files {
-		if err := osx.WriteFile(f.path, f.data); err != nil {
-			return "", err
-		}
-	}
-	for _, old := range []string{ep.Spec, ep.Runspec, ep.AgentEnv} {
-		if old == files[0].path || old == files[len(files)-1].path {
-			continue
-		}
-		// a spec left behind would be read in place of the old form just written
-		if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
+	if err := osx.WriteFile(ep.Spec, rs); err != nil {
+		return "", err
 	}
 	return ename, nil
 }

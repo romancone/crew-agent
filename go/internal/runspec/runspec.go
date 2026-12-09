@@ -1,4 +1,4 @@
-// Package runspec reads the agent's spec, ~/.crew/<project>/sbxenv.yaml or crew-agent ≤ 0.3's agent.runspec:
+// Package runspec reads the agent's spec, ~/.crew/<project>/sbxenv.yaml:
 // Docker Sandboxes environment-file keys plus crew's own crew_* args.
 package runspec
 
@@ -268,33 +268,6 @@ func envOf(data []byte) map[string]string {
 		}
 	}
 	return out
-}
-
-// WithEnv returns the spec with an env mapping of keys, in order, added to its top level; one it already has is an error.
-func WithEnv(data []byte, keys []string, env map[string]string, comment string) ([]byte, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err
-	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New("not a mapping at the top level")
-	}
-	root := doc.Content[0]
-	if child(root, "env") != nil {
-		return nil, errors.New("it already has env")
-	}
-	m := &yaml.Node{Kind: yaml.MappingNode}
-	for _, k := range keys {
-		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k}, &yaml.Node{Kind: yaml.ScalarNode, Value: env[k], Style: yaml.DoubleQuotedStyle})
-	}
-	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "env", HeadComment: comment}, m)
-	var b bytes.Buffer
-	e := yaml.NewEncoder(&b)
-	e.SetIndent(2)
-	if err := e.Encode(&doc); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), e.Close()
 }
 
 // Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,

@@ -21,26 +21,6 @@ func Spec(t *testing.T, home, repo, secret string) string {
 		"https://<endpoint-host>/<anthropic-compatible-base>", "https://api.example.test/x", "<model-name>", "m").Replace(string(b))
 }
 
-// Legacy splits a spec into crew-agent ≤ 0.3's agent.runspec and agent.env.
-func Legacy(spec string) (runspec, env string) {
-	var rs, ev []string
-	in := false
-	for _, l := range strings.Split(spec, "\n") {
-		switch {
-		case l == "env:":
-			in = true
-		case in && strings.HasPrefix(l, "  "):
-			if k, v, ok := strings.Cut(strings.TrimSpace(l), ": "); ok && !strings.HasPrefix(k, "#") {
-				ev = append(ev, k+"="+strings.Trim(v, `"`))
-			}
-		default:
-			in = false
-			rs = append(rs, l)
-		}
-	}
-	return strings.Join(rs, "\n"), strings.Join(ev, "\n") + "\n"
-}
-
 // GitRepo makes dir a git repository on branch main with one empty commit and its own identity.
 func GitRepo(t *testing.T, dir string) string {
 	t.Helper()

@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 
-	"crew-agent/internal/agentenv"
 	"crew-agent/internal/job"
 	"crew-agent/internal/osx"
 	"crew-agent/internal/plugin"
@@ -105,9 +104,6 @@ func (r *run) miss(id, f string, a ...any) {
 var (
 	intRe  = regexp.MustCompile(`^[0-9]+$`)
 	wallRe = regexp.MustCompile(`^[0-9]+[smh]$`)
-	badEnv = regexp.MustCompile(`^[A-Za-z_]+=.*[[:space:]]$`)
-	tokEnv = regexp.MustCompile(`(?m)^(export )?ANTHROPIC_AUTH_TOKEN=`)
-	expEnv = regexp.MustCompile(`(?m)^export `)
 )
 
 // Run prints the checks and returns their findings.
@@ -148,7 +144,7 @@ func Run(o Options) Report {
 }
 
 func (r *run) config(stale bool) {
-	f := r.p.File()
+	f := r.p.Spec
 	s, err := r.p.Load()
 	if err != nil {
 		r.miss("config.runspec", "%v", err)
@@ -156,9 +152,6 @@ func (r *run) config(stale bool) {
 	}
 	r.spec = s
 	r.ok("config.runspec", "%s", f)
-	if r.p.Legacy() {
-		r.warn("config.form", "agent.runspec and agent.env are crew-agent ≤ 0.3's form — crew setup --project %s writes sbxenv.yaml from them", r.Project)
-	}
 	for _, v := range s.Flat {
 		if strings.Contains(v, "<") {
 			r.warn("config.placeholders", "%s still carries <placeholders>", filepath.Base(f))
@@ -246,43 +239,8 @@ func (r *run) config(stale bool) {
 }
 
 func (r *run) agentEnv() {
-	if !r.p.Legacy() {
-		if r.spec != nil {
-			r.envValues(r.spec.Env, "env.")
-		}
-		return
-	}
-	b, err := os.ReadFile(r.p.AgentEnv)
-	if err != nil {
-		r.miss("env.file", "%s — run: crew setup --project %s", r.p.AgentEnv, r.Project)
-		return
-	}
-	r.ok("env.file", "%s", r.p.AgentEnv)
-	env := map[string]string{}
 	if r.spec != nil {
-		env = r.spec.Env
-	} else {
-		_, env = agentenv.Parse(b)
-	}
-	r.envValues(env, "agent.env ")
-	if tokEnv.Match(b) {
-		r.miss("env.token", "agent.env carries ANTHROPIC_AUTH_TOKEN — it would be visible inside the sandbox; locate it from the runspec instead")
-	} else {
-		r.ok("env.token", "no token in agent.env")
-	}
-	if expEnv.Match(b) {
-		r.warn("env.export", "agent.env has 'export' lines — write KEY=value")
-	}
-	var bad string
-	for i, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
-		if badEnv.MatchString(l) {
-			bad += fmt.Sprintf("%d ", i+1)
-		}
-	}
-	if bad == "" {
-		r.ok("env.bare", "no agent.env value ends in whitespace")
-	} else {
-		r.miss("env.bare", "agent.env line(s) %sending in whitespace — it is part of the value", bad)
+		r.envValues(r.spec.Env, "env.")
 	}
 }
 

@@ -1,5 +1,4 @@
 // Package setup writes ~/.crew/<project>/sbxenv.yaml from the plugin's template, and the token into the secret file; crew secret replaces the token alone.
-// On a project in crew-agent ≤ 0.3's form it writes sbxenv.yaml from agent.runspec and agent.env, which stay as the rollback.
 // A flag answers its question; a missing one is asked (stdin, Enter takes the default) — with --token-stdin stdin is the token's, so every flag is required.
 package setup
 
@@ -14,12 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"golang.org/x/term"
 
-	"crew-agent/internal/agentenv"
 	"crew-agent/internal/doctor"
 	"crew-agent/internal/osx"
 	"crew-agent/internal/project"
@@ -201,9 +198,6 @@ func Run(o Options) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if p.Legacy() {
-		return convert(o, p)
-	}
 	top, _ := shell.Git(".", "rev-parse", "--show-toplevel")
 	repo, err := ask("The agent's code repository (absolute path, main working tree; a new path becomes an empty repository)", top, o.Repo)
 	if err != nil {
@@ -308,57 +302,6 @@ func Run(o Options) error {
 	if fi, err := os.Stat(secret); err != nil || fi.Size() == 0 {
 		fmt.Fprintf(o.Out, "The agent's token is not there yet — run: crew secret --project %s\n", name)
 	}
-	return nil
-}
-
-// convert writes sbxenv.yaml from agent.runspec and agent.env; the template's env fills what agent.env does not set.
-// Nothing is written unless both files are read.
-func convert(o Options, p project.Project) error {
-	rs, err := os.ReadFile(p.Runspec)
-	if err != nil {
-		return err
-	}
-	b, err := os.ReadFile(p.AgentEnv)
-	if err != nil {
-		return fmt.Errorf("%v — %s not written; fix it, then run crew setup again", err, p.Spec)
-	}
-	tpl, err := os.ReadFile(filepath.Join(o.Root, "templates", "sbxenv.yaml"))
-	if err != nil {
-		return err
-	}
-	flat, err := runspec.Flatten(tpl)
-	if err != nil {
-		return err
-	}
-	keys, env := agentenv.Parse(b)
-	// crew watch set these on top of agent.env: converting keeps that
-	for _, k := range project.LegacyEnv {
-		if _, set := env[k]; set {
-			env[k] = "1"
-		}
-	}
-	var defs []string
-	for k, v := range flat {
-		if k, ok := strings.CutPrefix(k, "env."); ok && !strings.Contains(v, "<") {
-			if _, set := env[k]; !set {
-				defs, env[k] = append(defs, k), v
-			}
-		}
-	}
-	sort.Strings(defs)
-	spec, err := runspec.WithEnv(rs, append(keys, defs...), env, "the agent's environment: literal strings, no ${VAR}; every value is visible inside the sandbox, so no secret here")
-	if err != nil {
-		return fmt.Errorf("%s: %v", p.Runspec, err)
-	}
-	if _, err := runspec.Parse(p.Spec, spec, p.Home); err != nil {
-		return err
-	}
-	// written whole or not at all: a partial spec would hide the old files
-	if err := osx.WriteFile(p.Spec, spec); err != nil {
-		return err
-	}
-	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it, with no job running or orphaned, to go back to them\n\n", p.Spec)
-	doctor.Run(doctor.Options{Project: p.Name, Root: o.Root, Out: o.Out})
 	return nil
 }
 

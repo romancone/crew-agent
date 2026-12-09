@@ -137,8 +137,6 @@ Updates the plugin; `crew` follows on its own:
 claude plugin update crew-agent@crew
 ```
 
-A project set up before 0.4 has `agent.runspec` and `agent.env` instead of `sbxenv.yaml`, and keeps working. `crew setup --project <name>` writes `sbxenv.yaml` from them; delete it, with no job running or orphaned, to go back.
-
 Removes a project and everything it wrote:
 
 ```bash

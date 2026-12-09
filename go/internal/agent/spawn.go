@@ -216,11 +216,11 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	}
 	url := s.Env["ANTHROPIC_BASE_URL"]
 	if url == "" || strings.Contains(url, "<") || s.Env["AGENT_MODEL"] == "" {
-		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.EnvFile())
+		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.Spec)
 	}
 	secretArgs := doctor.SecretArgs(s.Secret)
 	if secretArgs == nil {
-		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.File())
+		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.Spec)
 	}
 	taskFile := realpath(o.Task)
 	secret := "/nonexistent"

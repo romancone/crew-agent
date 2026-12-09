@@ -30,17 +30,6 @@ func TestDoctor(t *testing.T) {
 	then := func(f func(t *testing.T, home string)) func(t *testing.T, home string) {
 		return func(t *testing.T, home string) { valid(t, home); f(t, home) }
 	}
-	// legacy turns the valid project into crew-agent ≤ 0.3's form, agent.env with extra lines
-	legacy := func(extra string) func(t *testing.T, home string) {
-		return then(func(t *testing.T, home string) {
-			d := filepath.Join(home, ".crew", "p")
-			b, _ := os.ReadFile(filepath.Join(d, "sbxenv.yaml"))
-			rs, env := testutil.Legacy(string(b))
-			os.Remove(filepath.Join(d, "sbxenv.yaml"))
-			write(t, filepath.Join(d, "agent.runspec"), rs, 0o600)
-			write(t, filepath.Join(d, "agent.env"), env+extra, 0o600)
-		})
-	}
 	cases := map[string]struct {
 		setup func(t *testing.T, home string)
 		env   []string
@@ -62,12 +51,6 @@ func TestDoctor(t *testing.T) {
 			b, _ := os.ReadFile(f)
 			write(t, f, strings.Replace(string(b), "env:\n", "env:\n  ANTHROPIC_AUTH_TOKEN: \"x\"\n", 1), 0o600)
 		}), want: map[string]Status{"config.runspec": Missing}},
-		"old form": {setup: legacy(""), want: map[string]Status{"config.runspec": OK, "config.form": Warn,
-			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK}},
-		"token in agent.env":  {setup: legacy("ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
-		"export in agent.env": {setup: legacy("export X=1\n"), want: map[string]Status{"env.export": Warn}},
-		"quoted value":        {setup: legacy("Y=\"q\"\n"), want: map[string]Status{"env.bare": OK}},
-		"trailing blank":      {setup: legacy("Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
 		"secret world-readable": {setup: then(func(t *testing.T, home string) {
 			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
 		}), want: map[string]Status{"secret.mode": Missing}},
