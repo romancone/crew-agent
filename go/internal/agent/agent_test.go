@@ -39,12 +39,9 @@ func newWorld(t *testing.T) world {
 	repo := testutil.GitRepo(t, filepath.Join(home, "code"))
 	proj := filepath.Join(home, ".crew", "p")
 	os.MkdirAll(filepath.Join(proj, "tasks"), 0o700)
-	tpl, _ := os.ReadFile("../../../templates/agent.runspec")
 	sec := filepath.Join(proj, "secret")
 	os.WriteFile(sec, []byte("tok\n"), 0o600)
-	rs := strings.NewReplacer("<project>", "p", "<home>", home, "<absolute path to the code repo>", repo, "<secret file>", sec).Replace(string(tpl))
-	os.WriteFile(filepath.Join(proj, "agent.runspec"), []byte(rs), 0o600)
-	os.WriteFile(filepath.Join(proj, "agent.env"), []byte("ANTHROPIC_BASE_URL=https://api.example.test/x\nAGENT_MODEL=m\n"), 0o600)
+	os.WriteFile(filepath.Join(proj, "sbxenv.yaml"), []byte(testutil.Spec(t, home, repo, sec)), 0o600)
 	task := filepath.Join(proj, "tasks", "task-1.md")
 	os.WriteFile(task, []byte("# t\nType: feature\n"), 0o644)
 	return world{home, repo, proj, task}
@@ -130,7 +127,9 @@ func TestSpawnRefusals(t *testing.T) {
 			return SpawnOptions{Task: w.task, N: "001"}
 		}, NoIdentity},
 		"env incomplete": {func(t *testing.T, w world) SpawnOptions {
-			os.WriteFile(filepath.Join(w.proj, "agent.env"), []byte("AGENT_MODEL=m\n"), 0o600)
+			f := filepath.Join(w.proj, "sbxenv.yaml")
+			b, _ := os.ReadFile(f)
+			os.WriteFile(f, []byte(strings.Replace(string(b), `AGENT_MODEL: "m"`, `AGENT_MODEL: ""`, 1)), 0o600)
 			return SpawnOptions{Task: w.task, N: "001"}
 		}, EnvIncomplete},
 		"secret beside the task": {func(t *testing.T, w world) SpawnOptions {

@@ -1,5 +1,5 @@
-// Package runspec reads ~/.crew/<project>/agent.runspec: Docker Sandboxes
-// environment-file keys (sbxenv.yaml) plus crew's own crew_* args.
+// Package runspec reads the agent's spec, ~/.crew/<project>/sbxenv.yaml or crew-agent ≤ 0.3's agent.runspec:
+// Docker Sandboxes environment-file keys plus crew's own crew_* args.
 package runspec
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -49,6 +50,8 @@ type Spec struct {
 	JobDir     string
 	SignalFile string
 	Secret     Secret
+	// Env is the agent's environment, env.<KEY>: literal strings.
+	Env map[string]string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -101,7 +104,7 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if err != nil {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
-	s := &Spec{Flat: flat}
+	s := &Spec{Flat: flat, Env: map[string]string{}}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -123,6 +126,10 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.JobDir = v
 		case k == "args.crew_signalFile.default":
 			s.SignalFile = v
+		case k == "env.ANTHROPIC_AUTH_TOKEN" || k == "env.ANTHROPIC_API_KEY":
+			return nil, refuse(LiteralToken, "%s: %s — no token in env, it is visible inside the sandbox; the secret is secrets.<name>", name, k)
+		case strings.HasPrefix(k, "env."):
+			s.Env[strings.TrimPrefix(k, "env.")] = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -164,6 +171,20 @@ func (s *Spec) SizeArgs() []string {
 	a := []string{"--memory", s.Memory}
 	if s.CPUs != "" {
 		a = append(a, "--cpus", s.CPUs)
+	}
+	return a
+}
+
+// EnvArgs are the sbx exec flags for the agent's environment, in key order.
+func (s *Spec) EnvArgs() []string {
+	keys := make([]string, 0, len(s.Env))
+	for k := range s.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var a []string
+	for _, k := range keys {
+		a = append(a, "-e", k+"="+s.Env[k])
 	}
 	return a
 }
@@ -222,7 +243,7 @@ func def(p *string, v string) {
 	}
 }
 
-// Retarget returns the runspec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
+// Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
 // so jobs and the signal default to the directory the result is written to.
 func Retarget(data []byte, repo string) ([]byte, error) {
 	var doc yaml.Node

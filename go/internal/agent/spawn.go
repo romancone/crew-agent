@@ -214,13 +214,13 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	if !s.SizeOK() {
 		return nil, refuse(BadSize, "sandboxOptions.memory must be <n>m|g and cpus a positive integer (got %s, %s)", s.Memory, orUnset(s.CPUs))
 	}
-	url := agentenv.Value(e.p.AgentEnv, "ANTHROPIC_BASE_URL")
-	if url == "" || strings.Contains(url, "<") || agentenv.Value(e.p.AgentEnv, "AGENT_MODEL") == "" {
-		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.AgentEnv)
+	url := s.Env["ANTHROPIC_BASE_URL"]
+	if url == "" || strings.Contains(url, "<") || s.Env["AGENT_MODEL"] == "" {
+		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.EnvFile())
 	}
 	secretArgs := doctor.SecretArgs(s.Secret)
 	if secretArgs == nil {
-		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.Runspec)
+		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.File())
 	}
 	taskFile := realpath(o.Task)
 	secret := "/nonexistent"

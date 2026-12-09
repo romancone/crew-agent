@@ -1,0 +1,40 @@
+package project
+
+import (
+	"os"
+	"testing"
+
+	"crew-agent/internal/testutil"
+)
+
+// sbxenv.yaml is read when present; otherwise agent.runspec, with agent.env's environment and what crew watch used to set.
+func TestForms(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := New("p")
+	os.MkdirAll(p.Home, 0o700)
+	spec := testutil.Spec(t, p.Home, "/w/code", "/s")
+	rs, _ := testutil.Legacy(spec)
+	os.WriteFile(p.Runspec, []byte(rs), 0o600)
+	os.WriteFile(p.AgentEnv, []byte("ANTHROPIC_BASE_URL=https://old.test\nAGENT_MODEL=old\nDISABLE_TELEMETRY=0\n"), 0o600)
+	s, err := p.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Legacy() || p.File() != p.Runspec || p.EnvFile() != p.AgentEnv {
+		t.Errorf("old form: legacy %v file %s env %s", p.Legacy(), p.File(), p.EnvFile())
+	}
+	if s.Env["AGENT_MODEL"] != "old" || s.Env["DISABLE_TELEMETRY"] != "1" || s.Env["DISABLE_ERROR_REPORTING"] != "1" || len(s.Env) != 5 {
+		t.Errorf("old form env %v", s.Env)
+	}
+
+	os.WriteFile(p.Spec, []byte(spec), 0o600)
+	if s, err = p.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if p.Legacy() || p.File() != p.Spec || p.EnvFile() != p.Spec {
+		t.Errorf("new form: legacy %v file %s env %s", p.Legacy(), p.File(), p.EnvFile())
+	}
+	if s.Env["AGENT_MODEL"] != "m" || s.Env["CLAUDE_CODE_ATTRIBUTION_HEADER"] != "0" {
+		t.Errorf("new form env %v", s.Env)
+	}
+}

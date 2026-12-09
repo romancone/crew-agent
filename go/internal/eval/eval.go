@@ -1,5 +1,5 @@
 // Package eval runs tests/evals/<name>/task.md as a real job, then the eval's check.sh in a fresh sandbox on a clone of the result.
-// The job runs in ~/.crew/<project>/eval/: the project's runspec and agent.env, pointed at a throwaway repository there.
+// The job runs in ~/.crew/<project>/eval/: the project's spec, pointed at a throwaway repository there.
 package eval
 
 import (
@@ -229,26 +229,34 @@ func one(o Options, name string) (pass bool) {
 	return true
 }
 
-// derive writes ~/.crew/<name>/eval/: the project's runspec pointed at a throwaway repository there, and its agent.env.
+// derive writes ~/.crew/<name>/eval/: the project's spec pointed at a throwaway repository there, in the project's form.
 // The secret locator is the project's own; jobs and the signal stay inside eval/.
 func derive(name string) (string, error) {
 	src := project.New(name)
-	data, err := os.ReadFile(src.Runspec)
+	f := src.File()
+	data, err := os.ReadFile(f)
 	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.Runspec, name)
-	}
-	env, err := os.ReadFile(src.AgentEnv)
-	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
+		return "", fmt.Errorf("%s not found — run: crew setup --project %s", f, name)
 	}
 	ename := name + "/eval"
 	ep := project.New(ename)
 	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"))
 	if err != nil {
-		return "", fmt.Errorf("%s: %v", src.Runspec, err)
+		return "", fmt.Errorf("%s: %v", f, err)
 	}
 	if err := os.MkdirAll(ep.Home, 0o700); err != nil {
 		return "", err
+	}
+	// a file of the other form would be read in place of this one
+	for _, old := range []string{ep.Spec, ep.Runspec, ep.AgentEnv} {
+		os.Remove(old)
+	}
+	if !src.Legacy() {
+		return ename, os.WriteFile(ep.Spec, rs, 0o600)
+	}
+	env, err := os.ReadFile(src.AgentEnv)
+	if err != nil {
+		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
 	}
 	if err := os.WriteFile(ep.Runspec, rs, 0o600); err != nil {
 		return "", err

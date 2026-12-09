@@ -67,7 +67,7 @@ A job that cannot be collected — the closing commit fails, the fetch fails, or
 
 ## crew eval
 
-Each example runs in `~/.crew/<project>/eval/`: the project's runspec and `agent.env`, pointed at a throwaway repository there. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
+Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
 
 ## crew link
 
@@ -93,13 +93,12 @@ op read op://<vault>/<item>/<field> | crew setup --project <name> --repo <path> 
 
 What setup writes:
 
-- **`agent.runspec`** — Docker Sandboxes' `sbxenv.yaml` keys plus crew's limits as `crew_*` args. Block style only. The secret is `secrets.anthropic.command: cat '<file>'`; the template's comments show the macOS keychain and 1Password alternatives.
-- **`agent.env`** — `ANTHROPIC_BASE_URL` and `AGENT_MODEL`. Every line is visible inside the sandbox: never a token, and values bare, without quotes.
+- **`sbxenv.yaml`** — Docker Sandboxes' environment file plus crew's limits as `crew_*` args. Block style only. The secret is `secrets.anthropic.command: cat '<file>'`; the template's comments show the macOS keychain and 1Password alternatives. `env` holds `ANTHROPIC_BASE_URL`, `AGENT_MODEL` and Claude Code's settings: literal strings, every one visible inside the sandbox, so never a token.
 - **the secret file** — the bare token, mode 0600, never inside the repository, a task directory or a `--read` directory.
 
 ## Testing without a model
 
-Put a stand-in `claude` script in a directory, pass it with `--read`, and put that directory first on `PATH` in `agent.env`. The supervisor then runs the stand-in instead of Claude Code:
+Put a stand-in `claude` script in a directory, pass it with `--read`, and put that directory first on `PATH` in the spec's `env` — a literal, so the image's whole `PATH` follows it. The supervisor then runs the stand-in instead of Claude Code:
 
 | The stand-in | Proves |
 |---|---|

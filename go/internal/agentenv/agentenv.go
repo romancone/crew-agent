@@ -1,4 +1,4 @@
-// Package agentenv reads ~/.crew/<project>/agent.env: bare KEY=value lines passed to the sandbox with --env-file.
+// Package agentenv reads crew-agent ≤ 0.3's ~/.crew/<project>/agent.env, bare KEY=value lines, and the endpoint's host and port.
 package agentenv
 
 import (
@@ -7,20 +7,24 @@ import (
 	"strings"
 )
 
-// Value is the last KEY= line's value, an optional export and opening quote dropped, cut at the first quote.
-func Value(file, key string) string {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return ""
-	}
-	re := regexp.MustCompile(`^(export )?` + regexp.QuoteMeta(key) + `=["']?([^"']*)`)
-	v := ""
+var line = regexp.MustCompile(`^(export )?([A-Za-z_][A-Za-z0-9_]*)=["']?([^"']*)`)
+
+// Parse reads every KEY= line: keys in first-seen order, each with its last value, an optional export and opening quote dropped, cut at the first quote.
+func Parse(file string) ([]string, map[string]string) {
+	env := map[string]string{}
+	var keys []string
+	b, _ := os.ReadFile(file)
 	for _, l := range strings.Split(string(b), "\n") {
-		if m := re.FindStringSubmatch(l); m != nil {
-			v = m[2]
+		m := line.FindStringSubmatch(l)
+		if m == nil {
+			continue
 		}
+		if _, ok := env[m[2]]; !ok {
+			keys = append(keys, m[2])
+		}
+		env[m[2]] = m[3]
 	}
-	return v
+	return keys, env
 }
 
 // Host is the host part of an http(s) URL; the input unchanged when it is not one.

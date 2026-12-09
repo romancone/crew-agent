@@ -3,20 +3,19 @@ package agentenv
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestValue(t *testing.T) {
+func TestParse(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "agent.env")
-	os.WriteFile(f, []byte("AGENT_MODEL=a\nexport AGENT_MODEL=\"b\"\nANTHROPIC_BASE_URL='https://x.test/y'\n"), 0o600)
-	if v := Value(f, "AGENT_MODEL"); v != "b" {
-		t.Errorf("last line wins, quotes dropped: %q", v)
+	os.WriteFile(f, []byte("# c\nAGENT_MODEL=a\nexport AGENT_MODEL=\"b\"\nANTHROPIC_BASE_URL='https://x.test/y'\n"), 0o600)
+	keys, env := Parse(f)
+	if strings.Join(keys, " ") != "AGENT_MODEL ANTHROPIC_BASE_URL" || env["AGENT_MODEL"] != "b" || env["ANTHROPIC_BASE_URL"] != "https://x.test/y" {
+		t.Errorf("first-seen order, last line wins, quotes dropped: %v %v", keys, env)
 	}
-	if v := Value(f, "ANTHROPIC_BASE_URL"); v != "https://x.test/y" {
-		t.Errorf("%q", v)
-	}
-	if Value(f, "MISSING") != "" || Value(filepath.Join(t.TempDir(), "none"), "X") != "" {
-		t.Error("value from nothing")
+	if keys, env := Parse(filepath.Join(t.TempDir(), "none")); len(keys) != 0 || len(env) != 0 {
+		t.Error("values from nothing")
 	}
 }
 

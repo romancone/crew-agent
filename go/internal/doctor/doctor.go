@@ -148,8 +148,9 @@ func Run(o Options) Report {
 }
 
 func (r *run) config(stale bool) {
-	if _, err := os.Stat(r.p.Runspec); err != nil {
-		r.miss("config.runspec", "%s — run: crew setup --project %s", r.p.Runspec, r.Project)
+	f := r.p.File()
+	if _, err := os.Stat(f); err != nil {
+		r.miss("config.runspec", "%s — run: crew setup --project %s", f, r.Project)
 		return
 	}
 	s, err := r.p.Load()
@@ -158,19 +159,22 @@ func (r *run) config(stale bool) {
 		return
 	}
 	r.spec = s
-	r.ok("config.runspec", "%s", r.p.Runspec)
+	r.ok("config.runspec", "%s", f)
+	if r.p.Legacy() {
+		r.warn("config.form", "agent.runspec and agent.env are crew-agent ≤ 0.3's form — crew setup --project %s writes sbxenv.yaml from them", r.Project)
+	}
 	for _, v := range s.Flat {
 		if strings.Contains(v, "<") {
-			r.warn("config.placeholders", "runspec still carries <placeholders>")
+			r.warn("config.placeholders", "%s still carries <placeholders>", filepath.Base(f))
 			break
 		}
 	}
 	if !stale && sbx.Ok("env", "--help") {
-		out, _ := sbx.Combined("env", "plan", "--no-input", r.p.Runspec)
+		out, _ := sbx.Combined("env", "plan", "--no-input", f)
 		if m := regexp.MustCompile(`(?m)^ *error:(.*)$`).FindStringSubmatch(out); m != nil {
-			r.warn("config.sbxenv", "sbx env refuses the runspec: %s", strings.TrimPrefix(m[1], " "))
+			r.warn("config.sbxenv", "sbx env refuses %s: %s", filepath.Base(f), strings.TrimPrefix(m[1], " "))
 		} else {
-			r.ok("config.sbxenv", "sbx env accepts the runspec")
+			r.ok("config.sbxenv", "sbx env accepts %s", filepath.Base(f))
 		}
 	}
 	repo := s.CodeRepo
@@ -246,24 +250,25 @@ func (r *run) config(stale bool) {
 }
 
 func (r *run) agentEnv() {
+	if !r.p.Legacy() {
+		if r.spec != nil {
+			r.envValues(r.spec.Env, "env.")
+		}
+		return
+	}
 	b, err := os.ReadFile(r.p.AgentEnv)
 	if err != nil {
 		r.miss("env.file", "%s — run: crew setup --project %s", r.p.AgentEnv, r.Project)
 		return
 	}
 	r.ok("env.file", "%s", r.p.AgentEnv)
-	r.url = agentenv.Value(r.p.AgentEnv, "ANTHROPIC_BASE_URL")
-	r.model = agentenv.Value(r.p.AgentEnv, "AGENT_MODEL")
-	if r.url != "" && !strings.Contains(r.url, "<") {
-		r.ok("env.url", "ANTHROPIC_BASE_URL set")
+	env := map[string]string{}
+	if r.spec != nil {
+		env = r.spec.Env
 	} else {
-		r.miss("env.url", "agent.env ANTHROPIC_BASE_URL unset or a placeholder")
+		_, env = agentenv.Parse(r.p.AgentEnv)
 	}
-	if r.model != "" && !strings.Contains(r.model, "<") {
-		r.ok("env.model", "AGENT_MODEL=%s", r.model)
-	} else {
-		r.miss("env.model", "agent.env AGENT_MODEL unset or a placeholder")
-	}
+	r.envValues(env, "agent.env ")
 	if tokEnv.Match(b) {
 		r.miss("env.token", "agent.env carries ANTHROPIC_AUTH_TOKEN — it would be visible inside the sandbox; locate it from the runspec instead")
 	} else {
@@ -282,6 +287,21 @@ func (r *run) agentEnv() {
 		r.ok("env.bare", "agent.env values bare")
 	} else {
 		r.miss("env.bare", "agent.env line(s) %squoted or ending in whitespace — --env-file passes both literally into the sandbox; write KEY=value bare", bad)
+	}
+}
+
+// envValues checks the endpoint and the model; where prefixes the key in a finding.
+func (r *run) envValues(env map[string]string, where string) {
+	r.url, r.model = env["ANTHROPIC_BASE_URL"], env["AGENT_MODEL"]
+	if r.url != "" && !strings.Contains(r.url, "<") {
+		r.ok("env.url", "ANTHROPIC_BASE_URL set")
+	} else {
+		r.miss("env.url", "%sANTHROPIC_BASE_URL unset or a placeholder", where)
+	}
+	if r.model != "" && !strings.Contains(r.model, "<") {
+		r.ok("env.model", "AGENT_MODEL=%s", r.model)
+	} else {
+		r.miss("env.model", "%sAGENT_MODEL unset or a placeholder", where)
 	}
 }
 
