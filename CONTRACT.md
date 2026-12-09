@@ -4,7 +4,7 @@ The plugin runs one implementation task at a time in a Docker Sandbox and report
 
 ## 1. Configuration
 
-One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them.
+One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract.
 
 | Key | Required | Optional, with defaults |
 |---|---|---|
@@ -12,7 +12,7 @@ One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' 
 | `secrets.<name>` | exactly one: `command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `ref` (a 1Password `op://` reference) | |
 | `env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` — literal strings, passed into the sandbox verbatim; never `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` | any other variable, such as `CLAUDE_CODE_*` and `API_TIMEOUT_MS` |
 | `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m\|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
-| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`) |
+| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file outside `CODE_REPO`, mounted read-only; default the plugin's `agent/system.md`) |
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
 
@@ -35,7 +35,7 @@ The job id is `<YYYYMMDD>/<HHMMSS>-<task>-run-<N>`, the spawn time in **UTC**, w
 
 ### Task file schema
 
-The agent reads the task file first and follows it. The plugin's prompt fixes the parts below; everything else in the file is the Orchestrator's to write.
+The agent reads the task file first and follows it. The plugin's prompt fixes the parts below and the output schema; everything else in the file is the Orchestrator's to write. With `crew_systemPrompt` the prompt is the Orchestrator's too: it defines the task file and `output.md`, and `crew spawn` no longer requires `Type:`; a final response under 50 characters is still `empty-content`.
 
 - `Type:` — required, one of `feature`, `refactor`, `bugfix`, `investigation`. The first three change code and are validated by tests; `investigation` changes nothing and reports findings.
 - `Skill:` — optional, absolute paths to files the agent reads before working, each inside a `--read` directory. A skill file may hold a `## Task gates` section: fenced `bash` commands the agent runs after its tests, each of which must exit 0 with no output before it may report `PASS`.
@@ -91,7 +91,7 @@ Files read:
 | `trace.jsonl` | always | the full stream-json trace |
 | `.done` or `.failed` | at the end, exactly one | `.done`: the agent exited 0 with a non-empty `output.md`; `.failed`: anything else |
 
-Classifications the monitor writes, each reported the moment it is known: `infra-error` (connection dropped, timed out, reset), `rate-limit` (the model endpoint returned 429 or equivalent), `timeout` (`MAX_WALL` reached — the sandbox is stopped), `max-turns` (`MAX_TURNS` reached before the agent reported), `stalled` (no trace output for `MAX_IDLE` — the sandbox is stopped; set it above the longest single command a task runs), `cancelled` (§5), `orphaned` (§5), `uncollected` (§6 — the agent finished but its commits are not on the local branch), `no-result-event`, `api-error`, `empty-content`.
+Classifications the monitor writes, each reported the moment it is known: `infra-error` (connection dropped, timed out, reset), `rate-limit` (the model endpoint returned 429 or equivalent), `timeout` (`MAX_WALL` reached — the sandbox is stopped), `max-turns` (`MAX_TURNS` reached before the agent reported), `stalled` (no trace output for `MAX_IDLE` — the sandbox is stopped; set it above the longest single command a task runs), `cancelled` (§5), `orphaned` (§5), `uncollected` (§6 — the agent finished but its commits are not on the local branch), `no-result-event`, `api-error`, `empty-content` (a final response under 50 characters).
 
 The plugin never sleeps, counts or retries. Whether a `rate-limit` is retried, when, and how many times in a row before a human is asked, is the Orchestrator's policy applied on the Orchestrator's clock.
 

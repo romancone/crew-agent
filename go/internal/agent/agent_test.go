@@ -114,6 +114,19 @@ func TestSpawnRefusals(t *testing.T) {
 			return SpawnOptions{Task: w.task, N: "001"}
 		}, NoType},
 		"bad N": {func(t *testing.T, w world) SpawnOptions { return SpawnOptions{Task: w.task, N: "1"} }, BadN},
+		"own prompt absent": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, filepath.Join(w.home, "none.md"))
+			return SpawnOptions{Task: w.task, N: "001"}
+		}, PromptMissing},
+		"own prompt, no Type line": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, writePrompt(t, filepath.Join(w.home, "prompts")))
+			os.WriteFile(w.task, []byte("# t\n"), 0o644)
+			return SpawnOptions{Task: w.task, N: "1"}
+		}, BadN},
+		"secret beside the prompt": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, writePrompt(t, w.proj))
+			return SpawnOptions{Task: w.task, N: "001"}
+		}, SecretMounted},
 		"read absent": {func(t *testing.T, w world) SpawnOptions {
 			return SpawnOptions{Task: w.task, N: "001", Reads: []string{filepath.Join(w.home, "none")}}
 		}, ReadMissing},
@@ -165,4 +178,20 @@ func TestSpawnRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ownPrompt sets crew_systemPrompt in the world's spec.
+func ownPrompt(t *testing.T, w world, path string) {
+	t.Helper()
+	f := filepath.Join(w.proj, "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	os.WriteFile(f, []byte(string(b)+"  crew_systemPrompt:\n    default: "+path+"\n"), 0o600)
+}
+
+func writePrompt(t *testing.T, dir string) string {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "prompt.md")
+	os.WriteFile(p, []byte("You are an agent.\n"), 0o644)
+	return p
 }

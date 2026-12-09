@@ -190,7 +190,6 @@ func Run(o Options) error {
 	if !nameRe.MatchString(name) {
 		return refuse(BadName, "ERROR: project name must be letters, digits, . _ -")
 	}
-	userHome, _ := os.UserHomeDir()
 	p := project.New(name)
 	home := p.Home
 	if _, err := os.Lstat(p.Spec); err == nil {
@@ -282,7 +281,7 @@ func Run(o Options) error {
 	}
 	spec := perLine(string(tpl), func(l string) string {
 		l = strings.ReplaceAll(l, "<project>", name)
-		l = strings.ReplaceAll(l, "<home>", userHome)
+		l = strings.ReplaceAll(l, "<project dir>", home)
 		l = strings.Replace(l, "<absolute path to the code repo>", repo, 1)
 		l = strings.Replace(l, "<secret file>", secret, 1)
 		l = strings.Replace(l, `"https://<endpoint-host>/<anthropic-compatible-base>"`, quote(url), 1)

@@ -51,3 +51,18 @@ func TestDanglingSpec(t *testing.T) {
 		t.Errorf("want a dangling-link error, got %v", err)
 	}
 }
+
+// CREW_HOME moves the root: New and Resolve both use it.
+func TestCrewHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PROJECT", "")
+	root := t.TempDir()
+	t.Setenv("CREW_HOME", root)
+	os.MkdirAll(New("p").Home, 0o700)
+	if got := New("p").Home; got != root+"/p" {
+		t.Errorf("home %s", got)
+	}
+	if got, err := Resolve(""); err != nil || got != "p" {
+		t.Errorf("resolve %q %v", got, err)
+	}
+}

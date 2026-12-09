@@ -51,6 +51,13 @@ func TestDoctor(t *testing.T) {
 			b, _ := os.ReadFile(f)
 			write(t, f, strings.Replace(string(b), "env:\n", "env:\n  ANTHROPIC_AUTH_TOKEN: \"x\"\n", 1), 0o600)
 		}), want: map[string]Status{"config.runspec": Missing}},
+		"own prompt": {setup: then(func(t *testing.T, home string) {
+			write(t, filepath.Join(home, "prompt.md"), "You are an agent.\n", 0o644)
+			ownPrompt(t, home, filepath.Join(home, "prompt.md"))
+		}), want: map[string]Status{"config.prompt": OK}},
+		"own prompt absent": {setup: then(func(t *testing.T, home string) {
+			ownPrompt(t, home, filepath.Join(home, "none.md"))
+		}), want: map[string]Status{"config.prompt": Missing}},
 		"secret world-readable": {setup: then(func(t *testing.T, home string) {
 			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
 		}), want: map[string]Status{"secret.mode": Missing}},
@@ -130,4 +137,11 @@ func write(t *testing.T, f, s string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 	os.Chmod(f, mode)
+}
+
+// ownPrompt sets crew_systemPrompt in project p's spec.
+func ownPrompt(t *testing.T, home, path string) {
+	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	write(t, f, string(b)+"  crew_systemPrompt:\n    default: "+path+"\n", 0o600)
 }

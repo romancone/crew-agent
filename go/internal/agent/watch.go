@@ -87,7 +87,7 @@ func Watch(o WatchOptions) error {
 		"-e", "ANTHROPIC_AUTH_TOKEN="+ph,
 		"-e", tier("ANTHROPIC_DEFAULT_OPUS_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_SONNET_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
 		"-e", "GIT_AUTHOR_NAME="+gname, "-e", "GIT_AUTHOR_EMAIL="+gmail, "-e", "GIT_COMMITTER_NAME="+gname, "-e", "GIT_COMMITTER_EMAIL="+gmail,
-		"-e", "AGENT_MAX_TURNS="+s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT="+filepath.Join(o.Root, "agent", "system.md"),
+		"-e", "AGENT_MAX_TURNS="+s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT="+promptFile(s, o.Root),
 		"-w", s.CodeRepo, sb, "bash", filepath.Join(o.Root, "scripts", "agent-supervisor.sh"), dir, o.Task, n, filepath.Dir(o.Task))
 	args = append(args, o.Reads...)
 	log, err := openLog(dir)
