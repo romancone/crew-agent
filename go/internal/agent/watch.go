@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"crew-agent/internal/agentenv"
 	"crew-agent/internal/job"
 	"crew-agent/internal/plugin"
 	"crew-agent/internal/sbx"
@@ -68,9 +67,9 @@ func Watch(o WatchOptions) error {
 	dir := strings.TrimSuffix(o.Dir, "/")
 	sb := job.Sandbox(e.p.Name, dir)
 	n := dir[strings.LastIndex(dir, "-run-")+len("-run-"):]
-	model := agentenv.Value(e.p.AgentEnv, "AGENT_MODEL")
+	model := s.Env["AGENT_MODEL"]
 	tier := func(k string) string {
-		v := agentenv.Value(e.p.AgentEnv, k)
+		v := s.Env[k]
 		if v == "" {
 			v = model
 		}
@@ -83,13 +82,13 @@ func Watch(o WatchOptions) error {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 
-	args := []string{"exec",
-		"-e", "ANTHROPIC_AUTH_TOKEN=" + ph, "--env-file", e.p.AgentEnv,
+	// the spec's environment first: what crew sets after it wins
+	args := append(append([]string{"exec"}, s.EnvArgs()...),
+		"-e", "ANTHROPIC_AUTH_TOKEN="+ph,
 		"-e", tier("ANTHROPIC_DEFAULT_OPUS_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_SONNET_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
-		"-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "DISABLE_TELEMETRY=1", "-e", "DISABLE_ERROR_REPORTING=1",
-		"-e", "GIT_AUTHOR_NAME=" + gname, "-e", "GIT_AUTHOR_EMAIL=" + gmail, "-e", "GIT_COMMITTER_NAME=" + gname, "-e", "GIT_COMMITTER_EMAIL=" + gmail,
-		"-e", "AGENT_MAX_TURNS=" + s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT=" + filepath.Join(o.Root, "agent", "system.md"),
-		"-w", s.CodeRepo, sb, "bash", filepath.Join(o.Root, "scripts", "agent-supervisor.sh"), dir, o.Task, n, filepath.Dir(o.Task)}
+		"-e", "GIT_AUTHOR_NAME="+gname, "-e", "GIT_AUTHOR_EMAIL="+gmail, "-e", "GIT_COMMITTER_NAME="+gname, "-e", "GIT_COMMITTER_EMAIL="+gmail,
+		"-e", "AGENT_MAX_TURNS="+s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT="+filepath.Join(o.Root, "agent", "system.md"),
+		"-w", s.CodeRepo, sb, "bash", filepath.Join(o.Root, "scripts", "agent-supervisor.sh"), dir, o.Task, n, filepath.Dir(o.Task))
 	args = append(args, o.Reads...)
 	log, err := openLog(dir)
 	if err != nil {

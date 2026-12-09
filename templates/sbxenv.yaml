@@ -1,5 +1,5 @@
-# ~/.crew/<project>/agent.runspec — Docker Sandboxes environment-file keys (sbxenv.yaml); crew's own settings are the crew_* args.
-# Block style only: no {…} or […], no anchors, no multi-line values. The endpoint and model are in agent.env.
+# ~/.crew/<project>/sbxenv.yaml — the agent's spec: a Docker Sandboxes environment file; crew's own settings are the crew_* args.
+# Block style only: no {…} or […], no anchors, no multi-line values. sbx env plan ~/.crew/<project> validates it.
 schemaVersion: "1"
 agent: claude
 
@@ -20,6 +20,20 @@ secrets:
     command: cat '<secret file>'
     # command: /usr/bin/security find-generic-password -s crew-<project> -a crew -w
     # ref: op://<vault>/<item>/<field>
+
+# the agent's environment: literal strings, no ${VAR}; every value is visible inside the sandbox, so no secret here
+env:
+  ANTHROPIC_BASE_URL: "https://<endpoint-host>/<anthropic-compatible-base>"
+  AGENT_MODEL: "<model-name>"
+  API_TIMEOUT_MS: "1200000"
+  CLAUDE_CODE_ATTRIBUTION_HEADER: "0"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  CLAUDE_CODE_MAX_OUTPUT_TOKENS: "65535"
+  DISABLE_ERROR_REPORTING: "1"
+  DISABLE_FEEDBACK_COMMAND: "1"
+  DISABLE_TELEMETRY: "1"
+  # the ANTHROPIC_DEFAULT_*_MODEL tiers default to AGENT_MODEL
+  # CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000"   # a model name Claude Code does not know is assumed to have a 200k window
 
 # crew's settings, defaults shown
 args:

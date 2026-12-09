@@ -19,22 +19,27 @@ func TestDoctor(t *testing.T) {
 		t.Skip("the stand-in sbx is a shell script")
 	}
 	root, _ := filepath.Abs("../../..")
-	tpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.runspec"))
-	envTpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.env"))
-	const goodEnv = "ANTHROPIC_BASE_URL=https://api.example.test/x\nAGENT_MODEL=m\n"
+	tpl, _ := os.ReadFile(filepath.Join(root, "templates", "sbxenv.yaml"))
 	valid := func(t *testing.T, home string) {
 		d := mk(t, filepath.Join(home, ".crew", "p"))
 		repo := testutil.GitRepo(t, filepath.Join(home, "code"))
 		sec := filepath.Join(d, "secret")
 		write(t, sec, "tok\n", 0o600)
-		write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, repo, sec), 0o600)
-		write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+		write(t, filepath.Join(d, "sbxenv.yaml"), testutil.Spec(t, home, repo, sec), 0o600)
 	}
 	then := func(f func(t *testing.T, home string)) func(t *testing.T, home string) {
 		return func(t *testing.T, home string) { valid(t, home); f(t, home) }
 	}
-	envWith := func(s string) func(t *testing.T, home string) {
-		return then(func(t *testing.T, home string) { write(t, filepath.Join(home, ".crew", "p", "agent.env"), s, 0o600) })
+	// legacy turns the valid project into crew-agent ≤ 0.3's form, agent.env with extra lines
+	legacy := func(extra string) func(t *testing.T, home string) {
+		return then(func(t *testing.T, home string) {
+			d := filepath.Join(home, ".crew", "p")
+			b, _ := os.ReadFile(filepath.Join(d, "sbxenv.yaml"))
+			rs, env := testutil.Legacy(string(b))
+			os.Remove(filepath.Join(d, "sbxenv.yaml"))
+			write(t, filepath.Join(d, "agent.runspec"), rs, 0o600)
+			write(t, filepath.Join(d, "agent.env"), env+extra, 0o600)
+		})
 	}
 	cases := map[string]struct {
 		setup func(t *testing.T, home string)
@@ -43,22 +48,26 @@ func TestDoctor(t *testing.T) {
 	}{
 		"valid": {setup: valid, want: map[string]Status{
 			"config.runspec": OK, "config.sbxenv": OK, "config.branch": OK, "config.identity": OK, "config.jobdir": OK, "config.signal": OK,
-			"config.maxturns": OK, "config.maxwall": OK, "config.size": OK,
-			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK,
+			"config.maxturns": OK, "config.maxwall": OK, "config.size": OK, "env.url": OK, "env.model": OK,
 			"secret.file": OK, "secret.mode": OK, "plugin.bin": OK, "plugin.files": OK,
 			"sbx.version": OK, "sbx.daemon": OK, "sbx.virt": OK, "sbx.auth": OK, "sbx.policy": OK, "sbx.template": Warn,
 		}},
-		"no runspec": {setup: func(t *testing.T, home string) { mk(t, filepath.Join(home, ".crew", "p")) },
-			want: map[string]Status{"config.runspec": Missing, "env.file": Missing, "secret.locator": Missing}},
+		"no spec": {setup: func(t *testing.T, home string) { mk(t, filepath.Join(home, ".crew", "p")) },
+			want: map[string]Status{"config.runspec": Missing, "secret.locator": Missing}},
 		"placeholders": {setup: func(t *testing.T, home string) {
-			d := mk(t, filepath.Join(home, ".crew", "p"))
-			write(t, filepath.Join(d, "agent.runspec"), string(tpl), 0o600)
-			write(t, filepath.Join(d, "agent.env"), string(envTpl), 0o600)
+			write(t, filepath.Join(mk(t, filepath.Join(home, ".crew", "p")), "sbxenv.yaml"), string(tpl), 0o600)
 		}, want: map[string]Status{"config.placeholders": Warn, "config.repo": Missing, "env.url": Missing, "env.model": Missing}},
-		"token in agent.env":  {setup: envWith(goodEnv + "ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
-		"export in agent.env": {setup: envWith(goodEnv + "export X=1\n"), want: map[string]Status{"env.export": Warn}},
-		"quoted value":        {setup: envWith(goodEnv + "Y=\"q\"\n"), want: map[string]Status{"env.bare": Missing}},
-		"trailing blank":      {setup: envWith(goodEnv + "Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
+		"token in env": {setup: then(func(t *testing.T, home string) {
+			f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+			b, _ := os.ReadFile(f)
+			write(t, f, strings.Replace(string(b), "env:\n", "env:\n  ANTHROPIC_AUTH_TOKEN: \"x\"\n", 1), 0o600)
+		}), want: map[string]Status{"config.runspec": Missing}},
+		"old form": {setup: legacy(""), want: map[string]Status{"config.runspec": OK, "config.form": Warn,
+			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK}},
+		"token in agent.env":  {setup: legacy("ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
+		"export in agent.env": {setup: legacy("export X=1\n"), want: map[string]Status{"env.export": Warn}},
+		"quoted value":        {setup: legacy("Y=\"q\"\n"), want: map[string]Status{"env.bare": OK}},
+		"trailing blank":      {setup: legacy("Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
 		"secret world-readable": {setup: then(func(t *testing.T, home string) {
 			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
 		}), want: map[string]Status{"secret.mode": Missing}},
@@ -70,8 +79,7 @@ func TestDoctor(t *testing.T) {
 		}), want: map[string]Status{"secret.file": Missing}},
 		"repo not git": {setup: func(t *testing.T, home string) {
 			d := mk(t, filepath.Join(home, ".crew", "p"))
-			write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, filepath.Join(home, "nope"), filepath.Join(d, "secret")), 0o600)
-			write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+			write(t, filepath.Join(d, "sbxenv.yaml"), testutil.Spec(t, home, filepath.Join(home, "nope"), filepath.Join(d, "secret")), 0o600)
 		}, want: map[string]Status{"config.repo": Missing, "secret.file": Missing}},
 		"detached HEAD": {setup: then(func(t *testing.T, home string) {
 			exec.Command("git", "-C", filepath.Join(home, "code"), "checkout", "-q", "--detach").Run()
@@ -123,11 +131,6 @@ func TestCode(t *testing.T) {
 	if (Report{[]Finding{{"a", OK}, {"b", Warn}}}).Code() != 0 || (Report{[]Finding{{"a", OK}, {"b", Missing}}}).Code() != 1 {
 		t.Fatal("Code")
 	}
-}
-
-func fill(tpl, home, repo, secret string) string {
-	r := strings.NewReplacer("<project>", "p", "<home>", home, "<absolute path to the code repo>", repo, "<secret file>", secret)
-	return r.Replace(tpl)
 }
 
 func mk(t *testing.T, d string) string {

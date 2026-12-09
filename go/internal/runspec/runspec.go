@@ -1,5 +1,5 @@
-// Package runspec reads ~/.crew/<project>/agent.runspec: Docker Sandboxes
-// environment-file keys (sbxenv.yaml) plus crew's own crew_* args.
+// Package runspec reads the agent's spec, ~/.crew/<project>/sbxenv.yaml or crew-agent ≤ 0.3's agent.runspec:
+// Docker Sandboxes environment-file keys plus crew's own crew_* args.
 package runspec
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -49,6 +50,8 @@ type Spec struct {
 	JobDir     string
 	SignalFile string
 	Secret     Secret
+	// Env is the agent's environment, env.<KEY>: literal strings.
+	Env map[string]string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -101,7 +104,7 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if err != nil {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
-	s := &Spec{Flat: flat}
+	s := &Spec{Flat: flat, Env: envOf(data)}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -141,6 +144,9 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			}
 		}
 	}
+	if err := NoToken(name, s.Env); err != nil {
+		return nil, err
+	}
 	if sources > 1 {
 		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
 	}
@@ -164,6 +170,20 @@ func (s *Spec) SizeArgs() []string {
 	a := []string{"--memory", s.Memory}
 	if s.CPUs != "" {
 		a = append(a, "--cpus", s.CPUs)
+	}
+	return a
+}
+
+// EnvArgs are the sbx exec flags for the agent's environment, in key order.
+func (s *Spec) EnvArgs() []string {
+	keys := make([]string, 0, len(s.Env))
+	for k := range s.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var a []string
+	for _, k := range keys {
+		a = append(a, "-e", k+"="+s.Env[k])
 	}
 	return a
 }
@@ -222,7 +242,62 @@ func def(p *string, v string) {
 	}
 }
 
-// Retarget returns the runspec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
+// NoToken refuses an environment that carries the model token: it would be visible inside the sandbox
+// and in the host's process list.
+func NoToken(name string, env map[string]string) error {
+	for _, k := range []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		if env[k] != "" {
+			return refuse(LiteralToken, "%s: %s — no token in the agent's environment; the secret is secrets.<name>", name, k)
+		}
+	}
+	return nil
+}
+
+// envOf is the env mapping's scalars, an empty string kept: EXTRA: "" overrides the image's value.
+func envOf(data []byte) map[string]string {
+	out := map[string]string{}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return out
+	}
+	if e := child(doc.Content[0], "env"); e != nil && e.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(e.Content); i += 2 {
+			if v := e.Content[i+1]; v.Kind == yaml.ScalarNode && v.Tag != "!!null" {
+				out[e.Content[i].Value] = v.Value
+			}
+		}
+	}
+	return out
+}
+
+// WithEnv returns the spec with an env mapping of keys, in order, added to its top level; one it already has is an error.
+func WithEnv(data []byte, keys []string, env map[string]string, comment string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("not a mapping at the top level")
+	}
+	root := doc.Content[0]
+	if child(root, "env") != nil {
+		return nil, errors.New("it already has env")
+	}
+	m := &yaml.Node{Kind: yaml.MappingNode}
+	for _, k := range keys {
+		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k}, &yaml.Node{Kind: yaml.ScalarNode, Value: env[k], Style: yaml.DoubleQuotedStyle})
+	}
+	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "env", HeadComment: comment}, m)
+	var b bytes.Buffer
+	e := yaml.NewEncoder(&b)
+	e.SetIndent(2)
+	if err := e.Encode(&doc); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), e.Close()
+}
+
+// Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
 // so jobs and the signal default to the directory the result is written to.
 func Retarget(data []byte, repo string) ([]byte, error) {
 	var doc yaml.Node

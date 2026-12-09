@@ -1,10 +1,12 @@
 // Package eval runs tests/evals/<name>/task.md as a real job, then the eval's check.sh in a fresh sandbox on a clone of the result.
-// The job runs in ~/.crew/<project>/eval/: the project's runspec and agent.env, pointed at a throwaway repository there.
+// The job runs in ~/.crew/<project>/eval/: the project's spec, pointed at a throwaway repository there.
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 
 	"crew-agent/internal/agent"
 	"crew-agent/internal/doctor"
+	"crew-agent/internal/osx"
 	"crew-agent/internal/project"
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
@@ -229,31 +232,53 @@ func one(o Options, name string) (pass bool) {
 	return true
 }
 
-// derive writes ~/.crew/<name>/eval/: the project's runspec pointed at a throwaway repository there, and its agent.env.
+// derive writes ~/.crew/<name>/eval/: the project's spec pointed at a throwaway repository there, in the project's form.
 // The secret locator is the project's own; jobs and the signal stay inside eval/.
 func derive(name string) (string, error) {
 	src := project.New(name)
-	data, err := os.ReadFile(src.Runspec)
+	f := src.File()
+	legacy := f == src.Runspec // the form of the file read, not of a later look
+	data, err := os.ReadFile(f)
 	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.Runspec, name)
-	}
-	env, err := os.ReadFile(src.AgentEnv)
-	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
+		return "", fmt.Errorf("%s not found — run: crew setup --project %s", f, name)
 	}
 	ename := name + "/eval"
 	ep := project.New(ename)
 	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"))
 	if err != nil {
-		return "", fmt.Errorf("%s: %v", src.Runspec, err)
+		return "", fmt.Errorf("%s: %v", f, err)
 	}
 	if err := os.MkdirAll(ep.Home, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(ep.Runspec, rs, 0o600); err != nil {
-		return "", err
+	// every source is read before eval/ changes; each file is replaced whole, then the other form's go
+	type file struct {
+		path string
+		data []byte
 	}
-	return ename, os.WriteFile(ep.AgentEnv, env, 0o600)
+	files := []file{{ep.Spec, rs}}
+	if legacy {
+		env, err := os.ReadFile(src.AgentEnv)
+		if err != nil {
+			return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
+		}
+		files = []file{{ep.AgentEnv, env}, {ep.Runspec, rs}} // agent.runspec last: it selects the old form
+	}
+	for _, f := range files {
+		if err := osx.WriteFile(f.path, f.data); err != nil {
+			return "", err
+		}
+	}
+	for _, old := range []string{ep.Spec, ep.Runspec, ep.AgentEnv} {
+		if old == files[0].path || old == files[len(files)-1].path {
+			continue
+		}
+		// a spec left behind would be read in place of the old form just written
+		if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return ename, nil
 }
 
 func finished(dir string) bool {
