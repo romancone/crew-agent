@@ -15,6 +15,7 @@ import (
 
 	"crew-agent/internal/agent"
 	"crew-agent/internal/doctor"
+	"crew-agent/internal/osx"
 	"crew-agent/internal/project"
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
@@ -247,21 +248,30 @@ func derive(name string) (string, error) {
 	if err := os.MkdirAll(ep.Home, 0o700); err != nil {
 		return "", err
 	}
-	// a file of the other form would be read in place of this one
+	// every source is read before eval/ changes; each file is replaced whole, then the other form's go
+	type file struct {
+		path string
+		data []byte
+	}
+	files := []file{{ep.Spec, rs}}
+	if src.Legacy() {
+		env, err := os.ReadFile(src.AgentEnv)
+		if err != nil {
+			return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
+		}
+		files = []file{{ep.AgentEnv, env}, {ep.Runspec, rs}} // agent.runspec last: it selects the old form
+	}
+	for _, f := range files {
+		if err := osx.WriteFile(f.path, f.data); err != nil {
+			return "", err
+		}
+	}
 	for _, old := range []string{ep.Spec, ep.Runspec, ep.AgentEnv} {
-		os.Remove(old)
+		if old != files[0].path && old != files[len(files)-1].path {
+			os.Remove(old)
+		}
 	}
-	if !src.Legacy() {
-		return ename, os.WriteFile(ep.Spec, rs, 0o600)
-	}
-	env, err := os.ReadFile(src.AgentEnv)
-	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
-	}
-	if err := os.WriteFile(ep.Runspec, rs, 0o600); err != nil {
-		return "", err
-	}
-	return ename, os.WriteFile(ep.AgentEnv, env, 0o600)
+	return ename, nil
 }
 
 func finished(dir string) bool {

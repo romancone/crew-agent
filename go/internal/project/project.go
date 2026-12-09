@@ -21,8 +21,8 @@ type Project struct {
 	AgentEnv string
 }
 
-// legacyEnv is what crew watch set on top of agent.env before the spec carried it.
-var legacyEnv = []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"}
+// LegacyEnv is what crew watch set to 1 on top of agent.env before the spec carried it.
+var LegacyEnv = []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"}
 
 // ErrNoProject is returned when no project is named and ~/.crew/ does not hold exactly one.
 var ErrNoProject = errors.New("project not given and ~/.crew/ does not hold exactly one project dir")
@@ -104,7 +104,7 @@ func (p Project) Load() (*runspec.Spec, error) {
 	for k, v := range env {
 		s.Env[k] = v
 	}
-	for _, k := range legacyEnv {
+	for _, k := range LegacyEnv {
 		s.Env[k] = "1"
 	}
 	return s, nil

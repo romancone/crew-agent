@@ -109,20 +109,7 @@ func writeToken(path, tok string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".secret-*")
-	if err != nil {
-		return err
-	}
-	_, werr := f.WriteString(tok + "\n")
-	if err := errors.Join(werr, f.Close()); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	return nil
+	return osx.WriteFile(path, []byte(tok+"\n"))
 }
 
 // Secret replaces the token in the project's secret file; an empty token leaves the file as it is.
@@ -309,7 +296,7 @@ func Run(o Options) error {
 		}
 		return l
 	})
-	if err := os.WriteFile(p.Spec, []byte(spec), 0o600); err != nil {
+	if err := osx.WriteFile(p.Spec, []byte(spec)); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "  wrote    %s\n", p.Spec)
@@ -342,6 +329,12 @@ func convert(o Options, p project.Project) error {
 		return err
 	}
 	keys, env := agentenv.Parse(b)
+	// crew watch set these on top of agent.env: converting keeps that
+	for _, k := range project.LegacyEnv {
+		if _, set := env[k]; set {
+			env[k] = "1"
+		}
+	}
 	var defs []string
 	for k, v := range flat {
 		if k, ok := strings.CutPrefix(k, "env."); ok && !strings.Contains(v, "<") {
@@ -358,7 +351,8 @@ func convert(o Options, p project.Project) error {
 	if _, err := runspec.Parse(p.Spec, spec, p.Home); err != nil {
 		return err
 	}
-	if err := os.WriteFile(p.Spec, spec, 0o600); err != nil {
+	// written whole or not at all: a partial spec would hide the old files
+	if err := osx.WriteFile(p.Spec, spec); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it to go back to them\n\n", p.Spec)
