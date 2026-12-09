@@ -266,7 +266,7 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	os.WriteFile(running, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
 	sb := job.Sandbox(e.p.Name, dir)
 	mounts := []string{repo, filepath.Dir(taskFile) + ":ro"}
-	watchArgs := []string{"watch", "--project", e.p.Name, "--task", taskFile}
+	watchArgs := []string{"watch", "--project", e.p.Name, "--task", taskFile, "--prompt", prompt}
 	for _, d := range o.Reads {
 		d = realpath(d)
 		watchArgs = append(watchArgs, "--read", d)

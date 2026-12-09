@@ -22,6 +22,7 @@ type WatchOptions struct {
 	Project string
 	Task    string
 	Reads   []string
+	Prompt  string // the prompt spawn checked and mounted; empty is the plugin's own
 	Dir     string
 	Root    string
 }
@@ -67,6 +68,10 @@ func Watch(o WatchOptions) error {
 	dir := strings.TrimSuffix(o.Dir, "/")
 	sb := job.Sandbox(e.p.Name, dir)
 	n := dir[strings.LastIndex(dir, "-run-")+len("-run-"):]
+	prompt := o.Prompt
+	if prompt == "" {
+		prompt = filepath.Join(o.Root, "agent", "system.md")
+	}
 	model := s.Env["AGENT_MODEL"]
 	tier := func(k string) string {
 		v := s.Env[k]
@@ -87,7 +92,7 @@ func Watch(o WatchOptions) error {
 		"-e", "ANTHROPIC_AUTH_TOKEN="+ph,
 		"-e", tier("ANTHROPIC_DEFAULT_OPUS_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_SONNET_MODEL"), "-e", tier("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
 		"-e", "GIT_AUTHOR_NAME="+gname, "-e", "GIT_AUTHOR_EMAIL="+gmail, "-e", "GIT_COMMITTER_NAME="+gname, "-e", "GIT_COMMITTER_EMAIL="+gmail,
-		"-e", "AGENT_MAX_TURNS="+s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT="+promptFile(s, o.Root),
+		"-e", "AGENT_MAX_TURNS="+s.MaxTurns, "-e", "AGENT_SYSTEM_PROMPT="+prompt,
 		"-w", s.CodeRepo, sb, "bash", filepath.Join(o.Root, "scripts", "agent-supervisor.sh"), dir, o.Task, n, filepath.Dir(o.Task))
 	args = append(args, o.Reads...)
 	log, err := openLog(dir)

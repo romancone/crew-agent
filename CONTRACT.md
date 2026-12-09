@@ -4,7 +4,7 @@ The plugin runs one implementation task at a time in a Docker Sandbox and report
 
 ## 1. Configuration
 
-One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract.
+One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned, since jobs are found under the root they started in.
 
 | Key | Required | Optional, with defaults |
 |---|---|---|
