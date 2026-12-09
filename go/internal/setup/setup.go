@@ -198,6 +198,8 @@ func Run(o Options) error {
 	home := p.Home
 	if _, err := os.Stat(p.Spec); err == nil {
 		return refuse(Exists, "ERROR: %s exists — edit it, or remove the directory to start over", p.Spec)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if p.Legacy() {
 		return convert(o, p)

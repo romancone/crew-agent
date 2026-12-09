@@ -297,3 +297,22 @@ func TestSecret(t *testing.T) {
 		t.Errorf("temporary files left: %v", left)
 	}
 }
+
+// A spec that exists but cannot be inspected stops setup before it changes anything.
+func TestUninspectableSpec(t *testing.T) {
+	home, repo := world(t)
+	p := project.New("p")
+	os.MkdirAll(p.Home, 0o700)
+	if err := os.Symlink(p.Spec, p.Spec); err != nil {
+		t.Skip(err)
+	}
+	if err := Run(opts(home, repo)); err == nil {
+		t.Fatal("setup went on past an unreadable spec")
+	}
+	if fi, err := os.Lstat(p.Spec); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the spec was replaced")
+	}
+	if _, err := os.Stat(filepath.Join(p.Home, "secret")); err == nil {
+		t.Error("the secret was written")
+	}
+}

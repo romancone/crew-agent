@@ -235,6 +235,7 @@ func one(o Options, name string) (pass bool) {
 func derive(name string) (string, error) {
 	src := project.New(name)
 	f := src.File()
+	legacy := f == src.Runspec // the form of the file read, not of a later look
 	data, err := os.ReadFile(f)
 	if err != nil {
 		return "", fmt.Errorf("%s not found — run: crew setup --project %s", f, name)
@@ -254,7 +255,7 @@ func derive(name string) (string, error) {
 		data []byte
 	}
 	files := []file{{ep.Spec, rs}}
-	if src.Legacy() {
+	if legacy {
 		env, err := os.ReadFile(src.AgentEnv)
 		if err != nil {
 			return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)

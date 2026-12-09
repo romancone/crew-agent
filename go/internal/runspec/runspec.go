@@ -126,8 +126,6 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.JobDir = v
 		case k == "args.crew_signalFile.default":
 			s.SignalFile = v
-		case k == "env.ANTHROPIC_AUTH_TOKEN" || k == "env.ANTHROPIC_API_KEY":
-			return nil, refuse(LiteralToken, "%s: %s — no token in env, it is visible inside the sandbox; the secret is secrets.<name>", name, k)
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -145,6 +143,9 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 				return nil, refuse(BadCommand, "%s: %s — the command is one of: cat '<file>', /usr/bin/security find-generic-password -s <service> -a <account> -w", name, k)
 			}
 		}
+	}
+	if err := NoToken(name, s.Env); err != nil {
+		return nil, err
 	}
 	if sources > 1 {
 		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
@@ -239,6 +240,17 @@ func def(p *string, v string) {
 	if *p == "" {
 		*p = v
 	}
+}
+
+// NoToken refuses an environment that carries the model token: it would be visible inside the sandbox
+// and in the host's process list.
+func NoToken(name string, env map[string]string) error {
+	for _, k := range []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		if env[k] != "" {
+			return refuse(LiteralToken, "%s: %s — no token in the agent's environment; the secret is secrets.<name>", name, k)
+		}
+	}
+	return nil
 }
 
 // envOf is the env mapping's scalars, an empty string kept: EXTRA: "" overrides the image's value.

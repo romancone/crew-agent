@@ -107,5 +107,5 @@ func (p Project) Load() (*runspec.Spec, error) {
 	for _, k := range LegacyEnv {
 		s.Env[k] = "1"
 	}
-	return s, nil
+	return s, runspec.NoToken(p.AgentEnv, s.Env)
 }

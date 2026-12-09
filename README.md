@@ -6,7 +6,7 @@ A Claude Code plugin that runs a coding agent in a Docker Sandbox microVM. The a
 
 - **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint.
 - **Isolation** — each job is a microVM on a private clone: full autonomy, no prompts, for short tasks or long ones where mistakes are cheap. Only its commits reach your branch.
-- **Distribution** — the agent's tools come from a prebuilt image pinned by digest: the same on every host.
+- **Distribution** — the agent's tools come from a prebuilt image; pinned by digest in the spec, the same on every host.
 - **Nothing lost** — whatever the agent left uncommitted is committed before the sandbox goes.
 - **Bounded** — turns, wall time and idle time are capped; a hung agent is stopped rather than burning your allowance.
 - **Any model** — any Anthropic-compatible endpoint: a local or open-weight model, at the cost you choose.

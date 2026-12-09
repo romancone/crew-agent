@@ -1,9 +1,11 @@
 package project
 
 import (
+	"errors"
 	"os"
 	"testing"
 
+	"crew-agent/internal/runspec"
 	"crew-agent/internal/testutil"
 )
 
@@ -55,5 +57,19 @@ func TestUnreadableSpec(t *testing.T) {
 	}
 	if _, err := p.Load(); err == nil {
 		t.Error("an unreadable spec loaded")
+	}
+}
+
+// A token in the old form's agent.env is refused at load: it would reach sbx's command line.
+func TestLegacyToken(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := New("p")
+	os.MkdirAll(p.Home, 0o700)
+	rs, env := testutil.Legacy(testutil.Spec(t, p.Home, "/w/code", "/s"))
+	os.WriteFile(p.Runspec, []byte(rs), 0o600)
+	os.WriteFile(p.AgentEnv, []byte(env+"ANTHROPIC_AUTH_TOKEN=sk-x\n"), 0o600)
+	var e *runspec.Error
+	if _, err := p.Load(); !errors.As(err, &e) || e.Reason != runspec.LiteralToken {
+		t.Fatalf("want %s, got %v", runspec.LiteralToken, err)
 	}
 }
