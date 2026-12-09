@@ -11,6 +11,7 @@ import (
 // Load reads sbxenv.yaml, its environment included; without one it names crew setup.
 func TestLoad(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
 	p := New("p")
 	os.MkdirAll(p.Home, 0o700)
 	if _, err := p.Load(); err == nil || !strings.Contains(err.Error(), "crew setup") {
@@ -29,6 +30,7 @@ func TestLoad(t *testing.T) {
 // A spec that exists but cannot be read is reported.
 func TestUnreadableSpec(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
 	p := New("p")
 	os.MkdirAll(p.Home, 0o700)
 	if err := os.Symlink(p.Spec, p.Spec); err != nil {
@@ -42,6 +44,7 @@ func TestUnreadableSpec(t *testing.T) {
 // A spec that links to a missing file is named as one.
 func TestDanglingSpec(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
 	p := New("p")
 	os.MkdirAll(p.Home, 0o700)
 	if err := os.Symlink(p.Spec+".gone", p.Spec); err != nil {
@@ -49,5 +52,21 @@ func TestDanglingSpec(t *testing.T) {
 	}
 	if _, err := p.Load(); err == nil || !strings.Contains(err.Error(), "link to a missing file") {
 		t.Errorf("want a dangling-link error, got %v", err)
+	}
+}
+
+// CREW_HOME moves the root: New and Resolve both use it.
+func TestCrewHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
+	t.Setenv("PROJECT", "")
+	root := t.TempDir()
+	t.Setenv("CREW_HOME", root)
+	os.MkdirAll(New("p").Home, 0o700)
+	if got := New("p").Home; got != root+"/p" {
+		t.Errorf("home %s", got)
+	}
+	if got, err := Resolve(""); err != nil || got != "p" {
+		t.Errorf("resolve %q %v", got, err)
 	}
 }

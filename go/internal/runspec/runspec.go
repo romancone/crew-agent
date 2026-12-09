@@ -49,7 +49,9 @@ type Spec struct {
 	MaxIdle    string
 	JobDir     string
 	SignalFile string
-	Secret     Secret
+	// SystemPrompt is the agent's system prompt, a host file; empty is the plugin's own.
+	SystemPrompt string
+	Secret       Secret
 	// Env is the agent's environment, env.<KEY>: literal strings.
 	Env map[string]string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
@@ -126,6 +128,8 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.JobDir = v
 		case k == "args.crew_signalFile.default":
 			s.SignalFile = v
+		case k == "args.crew_systemPrompt.default":
+			s.SystemPrompt = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):

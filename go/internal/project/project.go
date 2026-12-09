@@ -1,4 +1,4 @@
-// Package project resolves the project and its files under ~/.crew/<project>/.
+// Package project resolves the project and its files under ~/.crew/<project>/, or $CREW_HOME/<project>/.
 package project
 
 import (
@@ -18,10 +18,10 @@ type Project struct {
 	Spec string // sbxenv.yaml, the agent's spec
 }
 
-// ErrNoProject is returned when no project is named and ~/.crew/ does not hold exactly one.
-var ErrNoProject = errors.New("project not given and ~/.crew/ does not hold exactly one project dir")
+// ErrNoProject is returned when no project is named and the root does not hold exactly one.
+var ErrNoProject = errors.New("project not given and ~/.crew/ (or $CREW_HOME) does not hold exactly one project dir")
 
-// Resolve is name, else $PROJECT, else the only directory under ~/.crew/.
+// Resolve is name, else $PROJECT, else the only directory under the root.
 func Resolve(name string) (string, error) {
 	if name != "" {
 		return name, nil
@@ -29,17 +29,13 @@ func Resolve(name string) (string, error) {
 	if p := os.Getenv("PROJECT"); p != "" {
 		return p, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	entries, _ := os.ReadDir(filepath.Join(home, ".crew"))
+	entries, _ := os.ReadDir(Root())
 	var dirs []string
 	for _, e := range entries {
 		if e.Name()[0] == '.' {
 			continue
 		}
-		if fi, err := os.Stat(filepath.Join(home, ".crew", e.Name())); err == nil && fi.IsDir() {
+		if fi, err := os.Stat(filepath.Join(Root(), e.Name())); err == nil && fi.IsDir() {
 			dirs = append(dirs, e.Name())
 		}
 	}
@@ -49,10 +45,19 @@ func Resolve(name string) (string, error) {
 	return dirs[0], nil
 }
 
+// Root holds one directory per project: $CREW_HOME, else ~/.crew.
+func Root() string {
+	if r := os.Getenv("CREW_HOME"); r != "" {
+		a, _ := filepath.Abs(r)
+		return a
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".crew")
+}
+
 // New returns the project's paths.
 func New(name string) Project {
-	home, _ := os.UserHomeDir()
-	h := filepath.Join(home, ".crew", name)
+	h := filepath.Join(Root(), name)
 	return Project{Name: name, Home: h, Spec: filepath.Join(h, "sbxenv.yaml")}
 }
 

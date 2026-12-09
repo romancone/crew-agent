@@ -15,7 +15,7 @@ func shipped(t *testing.T, edits ...string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := strings.NewReplacer("<project>", "p", "<home>", "/h", "<absolute path to the code repo>", "/w/code", "<secret file>", "/h/.crew/p/secret",
+	s := strings.NewReplacer("<project>", "p", "<project dir>", "/h/.crew/p", "<absolute path to the code repo>", "/w/code", "<secret file>", "/h/.crew/p/secret",
 		"https://<endpoint-host>/<anthropic-compatible-base>", "https://api.example.test/x", "<model-name>", "m").Replace(string(b))
 	for i := 0; i+1 < len(edits); i += 2 {
 		if !strings.Contains(s, edits[i]) {
@@ -59,6 +59,9 @@ func TestLoad(t *testing.T) {
 			return shipped(t, "memory: 2g", "memory: 4g   # bigger", "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: '/x/jobs'",
 				"# crew_signalFile:\n  #   default: /h/.crew/p/signal", "crew_signalFile:\n    default: /x/signal")
 		}, func(s *Spec) { s.Memory, s.JobDir, s.SignalFile = "4g", "/x/jobs", "/x/signal" }},
+		"own prompt": {func(t *testing.T) []byte {
+			return shipped(t, "# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
+		}, func(s *Spec) { s.SystemPrompt = "/x/prompt.md" }},
 		"flow style": {func(t *testing.T) []byte {
 			return []byte("workspace: {path: /w/code, clone: true}\nsandboxOptions: {memory: 3g}\nsecrets:\n  anthropic: {command: \"cat /h/s\"}\n")
 		}, func(s *Spec) { s.Memory, s.Secret.File, s.Env = "3g", "/h/s", map[string]string{} }},

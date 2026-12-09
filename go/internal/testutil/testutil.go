@@ -17,7 +17,7 @@ func Spec(t *testing.T, home, repo, secret string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.NewReplacer("<project>", "p", "<home>", home, "<absolute path to the code repo>", repo, "<secret file>", secret,
+	return strings.NewReplacer("<project>", "p", "<project dir>", home, "<absolute path to the code repo>", repo, "<secret file>", secret,
 		"https://<endpoint-host>/<anthropic-compatible-base>", "https://api.example.test/x", "<model-name>", "m").Replace(string(b))
 }
 

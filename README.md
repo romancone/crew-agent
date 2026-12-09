@@ -107,6 +107,8 @@ args:                                     # crew's own limits
     default: "30m"                        # no agent output this long: stalled
 ```
 
+To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
+
 ## 3. Run a task
 
 **3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.

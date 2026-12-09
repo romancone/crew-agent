@@ -158,6 +158,13 @@ func (r *run) config(stale bool) {
 			break
 		}
 	}
+	if s.SystemPrompt != "" {
+		if fi, err := os.Stat(s.SystemPrompt); err == nil && fi.Mode().IsRegular() {
+			r.ok("config.prompt", "crew_systemPrompt %s", s.SystemPrompt)
+		} else {
+			r.miss("config.prompt", "crew_systemPrompt %s is not a file", s.SystemPrompt)
+		}
+	}
 	if !stale && sbx.Ok("env", "--help") {
 		out, _ := sbx.Combined("env", "plan", "--no-input", f)
 		if m := regexp.MustCompile(`(?m)^ *error:(.*)$`).FindStringSubmatch(out); m != nil {

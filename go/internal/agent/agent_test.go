@@ -36,6 +36,7 @@ func newWorld(t *testing.T) world {
 	os.WriteFile(filepath.Join(bin, "sbx"), []byte(fakeSbx), 0o755)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("HOME", home)
+	t.Setenv("CREW_HOME", "")
 	repo := testutil.GitRepo(t, filepath.Join(home, "code"))
 	proj := filepath.Join(home, ".crew", "p")
 	os.MkdirAll(filepath.Join(proj, "tasks"), 0o700)
@@ -114,6 +115,19 @@ func TestSpawnRefusals(t *testing.T) {
 			return SpawnOptions{Task: w.task, N: "001"}
 		}, NoType},
 		"bad N": {func(t *testing.T, w world) SpawnOptions { return SpawnOptions{Task: w.task, N: "1"} }, BadN},
+		"own prompt absent": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, filepath.Join(w.home, "none.md"))
+			return SpawnOptions{Task: w.task, N: "001"}
+		}, PromptMissing},
+		"own prompt, no Type line": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, writePrompt(t, filepath.Join(w.home, "prompts")))
+			os.WriteFile(w.task, []byte("# t\n"), 0o644)
+			return SpawnOptions{Task: w.task, N: "1"}
+		}, BadN},
+		"secret beside the prompt": {func(t *testing.T, w world) SpawnOptions {
+			ownPrompt(t, w, writePrompt(t, w.proj))
+			return SpawnOptions{Task: w.task, N: "001"}
+		}, SecretMounted},
 		"read absent": {func(t *testing.T, w world) SpawnOptions {
 			return SpawnOptions{Task: w.task, N: "001", Reads: []string{filepath.Join(w.home, "none")}}
 		}, ReadMissing},
@@ -140,6 +154,9 @@ func TestSpawnRefusals(t *testing.T) {
 		"secret under a read dir": {func(t *testing.T, w world) SpawnOptions {
 			return SpawnOptions{Task: w.task, N: "001", Reads: []string{w.proj}}
 		}, SecretMounted},
+		"secret under /": {func(t *testing.T, w world) SpawnOptions {
+			return SpawnOptions{Task: w.task, N: "001", Reads: []string{"/"}}
+		}, SecretMounted},
 		"job running": {func(t *testing.T, w world) SpawnOptions {
 			d := filepath.Join(w.proj, "jobs", "20261201", "000000-x-run-001")
 			os.MkdirAll(d, 0o755)
@@ -165,4 +182,20 @@ func TestSpawnRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ownPrompt sets crew_systemPrompt in the world's spec.
+func ownPrompt(t *testing.T, w world, path string) {
+	t.Helper()
+	f := filepath.Join(w.proj, "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	os.WriteFile(f, []byte(string(b)+"  crew_systemPrompt:\n    default: "+path+"\n"), 0o600)
+}
+
+func writePrompt(t *testing.T, dir string) string {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
+	p := filepath.Join(dir, "prompt.md")
+	os.WriteFile(p, []byte("You are an agent.\n"), 0o644)
+	return p
 }
