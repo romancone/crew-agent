@@ -126,15 +126,28 @@ func TestConverts(t *testing.T) {
 	p := project.New("p")
 	os.MkdirAll(p.Home, 0o700)
 	rs, _ := testutil.Legacy(testutil.Spec(t, home, repo, filepath.Join(p.Home, "secret")))
-	os.WriteFile(p.Runspec, []byte(rs), 0o600)
-	os.WriteFile(p.AgentEnv, []byte("# c\nANTHROPIC_BASE_URL=https://old.test/x\nAGENT_MODEL=old\nPATH=/stub:/usr/bin\n"), 0o600)
+	os.WriteFile(p.Runspec, []byte(rs+"...\n"), 0o600)
+	os.WriteFile(p.AgentEnv, []byte("# c\nANTHROPIC_BASE_URL=https://old.test/x\nAGENT_MODEL=old\nPATH=/stub:/usr/bin\nEXTRA=don't\nEMPTY=\n"), 0o600)
 	o := Options{Project: "p", Root: root(), In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		os.Chmod(p.AgentEnv, 0)
+		if err := Run(o); err == nil {
+			t.Error("converted with agent.env unreadable")
+		}
+		if !p.Legacy() {
+			t.Error("a spec was written with agent.env unreadable")
+		}
+		os.Chmod(p.AgentEnv, 0o600)
+	}
 	if err := Run(o); err != nil {
 		t.Fatal(err)
 	}
 	s := load(t)
 	if p.Legacy() || s.CodeRepo != repo || s.Env["AGENT_MODEL"] != "old" || s.Env["PATH"] != "/stub:/usr/bin" || s.Env["CLAUDE_CODE_ATTRIBUTION_HEADER"] != "0" {
 		t.Errorf("legacy %v, spec %+v", p.Legacy(), s)
+	}
+	if v, ok := s.Env["EMPTY"]; s.Env["EXTRA"] != "don't" || !ok || v != "" {
+		t.Errorf("env %q", s.Env)
 	}
 	for _, f := range []string{p.Runspec, p.AgentEnv} {
 		if _, err := os.Stat(f); err != nil {

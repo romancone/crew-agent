@@ -2,27 +2,30 @@
 package agentenv
 
 import (
-	"os"
 	"regexp"
 	"strings"
 )
 
-var line = regexp.MustCompile(`^(export )?([A-Za-z_][A-Za-z0-9_]*)=["']?([^"']*)`)
+var line = regexp.MustCompile(`^(export )?([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 
-// Parse reads every KEY= line: keys in first-seen order, each with its last value, an optional export and opening quote dropped, cut at the first quote.
-func Parse(file string) ([]string, map[string]string) {
+// Parse reads every KEY=value line: keys in first-seen order, each with its last value, an optional export
+// and one pair of surrounding quotes dropped; any other quote is part of the value.
+func Parse(b []byte) ([]string, map[string]string) {
 	env := map[string]string{}
 	var keys []string
-	b, _ := os.ReadFile(file)
 	for _, l := range strings.Split(string(b), "\n") {
 		m := line.FindStringSubmatch(l)
 		if m == nil {
 			continue
 		}
+		v := m[3]
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
 		if _, ok := env[m[2]]; !ok {
 			keys = append(keys, m[2])
 		}
-		env[m[2]] = m[3]
+		env[m[2]] = v
 	}
 	return keys, env
 }

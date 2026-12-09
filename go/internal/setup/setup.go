@@ -323,10 +323,15 @@ func Run(o Options) error {
 }
 
 // convert writes sbxenv.yaml from agent.runspec and agent.env; the template's env fills what agent.env does not set.
+// Nothing is written unless both files are read.
 func convert(o Options, p project.Project) error {
 	rs, err := os.ReadFile(p.Runspec)
 	if err != nil {
 		return err
+	}
+	b, err := os.ReadFile(p.AgentEnv)
+	if err != nil {
+		return fmt.Errorf("%v — %s not written; fix it, then run crew setup again", err, p.Spec)
 	}
 	tpl, err := os.ReadFile(filepath.Join(o.Root, "templates", "sbxenv.yaml"))
 	if err != nil {
@@ -336,7 +341,7 @@ func convert(o Options, p project.Project) error {
 	if err != nil {
 		return err
 	}
-	keys, env := agentenv.Parse(p.AgentEnv)
+	keys, env := agentenv.Parse(b)
 	var defs []string
 	for k, v := range flat {
 		if k, ok := strings.CutPrefix(k, "env."); ok && !strings.Contains(v, "<") {
@@ -346,16 +351,14 @@ func convert(o Options, p project.Project) error {
 		}
 	}
 	sort.Strings(defs)
-	var b bytes.Buffer
-	b.Write(bytes.TrimRight(rs, "\n"))
-	b.WriteString("\n\n# the agent's environment: literal strings, no ${VAR}; every value is visible inside the sandbox, so no secret here\nenv:\n")
-	for _, k := range append(keys, defs...) {
-		fmt.Fprintf(&b, "  %s: %s\n", k, quote(env[k]))
+	spec, err := runspec.WithEnv(rs, append(keys, defs...), env, "the agent's environment: literal strings, no ${VAR}; every value is visible inside the sandbox, so no secret here")
+	if err != nil {
+		return fmt.Errorf("%s: %v", p.Runspec, err)
 	}
-	if _, err := runspec.Parse(p.Spec, b.Bytes(), p.Home); err != nil {
+	if _, err := runspec.Parse(p.Spec, spec, p.Home); err != nil {
 		return err
 	}
-	if err := os.WriteFile(p.Spec, b.Bytes(), 0o600); err != nil {
+	if err := os.WriteFile(p.Spec, spec, 0o600); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "  wrote    %s from agent.runspec and agent.env — remove it to go back to them\n\n", p.Spec)

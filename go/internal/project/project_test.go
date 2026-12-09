@@ -38,3 +38,22 @@ func TestForms(t *testing.T) {
 		t.Errorf("new form env %v", s.Env)
 	}
 }
+
+// A spec that exists but cannot be read is reported, never replaced by the old files.
+func TestUnreadableSpec(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := New("p")
+	os.MkdirAll(p.Home, 0o700)
+	rs, env := testutil.Legacy(testutil.Spec(t, p.Home, "/w/code", "/s"))
+	os.WriteFile(p.Runspec, []byte(rs), 0o600)
+	os.WriteFile(p.AgentEnv, []byte(env), 0o600)
+	if err := os.Symlink(p.Spec, p.Spec); err != nil {
+		t.Skip(err)
+	}
+	if p.Legacy() {
+		t.Error("an unreadable spec fell back to the old form")
+	}
+	if _, err := p.Load(); err == nil {
+		t.Error("an unreadable spec loaded")
+	}
+}

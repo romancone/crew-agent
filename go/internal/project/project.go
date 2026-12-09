@@ -4,6 +4,7 @@ package project
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -62,8 +63,9 @@ func New(name string) Project {
 }
 
 // Legacy reports whether the project is in crew-agent ≤ 0.3's form: agent.runspec and no sbxenv.yaml.
+// A spec that exists but cannot be read is not absent: loading reports it.
 func (p Project) Legacy() bool {
-	if _, err := os.Stat(p.Spec); err == nil {
+	if _, err := os.Stat(p.Spec); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	_, err := os.Stat(p.Runspec)
@@ -88,14 +90,17 @@ func (p Project) EnvFile() string {
 // Load reads the project's spec with crew's defaults; in the old form the environment is agent.env's and what crew watch set.
 func (p Project) Load() (*runspec.Spec, error) {
 	f := p.File()
-	if _, err := os.Stat(f); err != nil {
+	if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s not found — run: crew setup --project %s", f, p.Name)
+	} else if err != nil {
+		return nil, err
 	}
 	s, err := runspec.Load(f, p.Home)
 	if err != nil || f != p.Runspec {
 		return s, err
 	}
-	_, env := agentenv.Parse(p.AgentEnv)
+	b, _ := os.ReadFile(p.AgentEnv)
+	_, env := agentenv.Parse(b)
 	for k, v := range env {
 		s.Env[k] = v
 	}

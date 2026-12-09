@@ -168,3 +168,32 @@ func TestEnvArgs(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// An explicitly empty env value is kept, to override the image's; a null one is absent.
+func TestEnvEmpty(t *testing.T) {
+	s, err := Parse("x", shipped(t, `DISABLE_TELEMETRY: "1"`, `DISABLE_TELEMETRY: ""`, `API_TIMEOUT_MS: "1200000"`, `API_TIMEOUT_MS:`), "/h/.crew/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := s.Env["DISABLE_TELEMETRY"]; !ok || v != "" {
+		t.Errorf("empty value lost: %q %v", v, ok)
+	}
+	if _, ok := s.Env["API_TIMEOUT_MS"]; ok {
+		t.Error("a null value is set")
+	}
+}
+
+// WithEnv adds env inside the document, an explicit end marker included, and refuses a second env.
+func TestWithEnv(t *testing.T) {
+	out, err := WithEnv([]byte("# c\nworkspace:\n  path: /w/code\n...\n"), []string{"B", "A"}, map[string]string{"A": "x y", "B": ""}, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Parse("x", out, "/h")
+	if err != nil || s.CodeRepo != "/w/code" || !reflect.DeepEqual(s.Env, map[string]string{"A": "x y", "B": ""}) || !strings.Contains(string(out), "# c\n") {
+		t.Fatalf("%v %+v\n%s", err, s, out)
+	}
+	if _, err := WithEnv(out, []string{"A"}, map[string]string{"A": "1"}, ""); err == nil {
+		t.Error("a second env was added")
+	}
+}

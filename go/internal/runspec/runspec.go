@@ -104,7 +104,7 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if err != nil {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
-	s := &Spec{Flat: flat, Env: map[string]string{}}
+	s := &Spec{Flat: flat, Env: envOf(data)}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -128,8 +128,6 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.SignalFile = v
 		case k == "env.ANTHROPIC_AUTH_TOKEN" || k == "env.ANTHROPIC_API_KEY":
 			return nil, refuse(LiteralToken, "%s: %s — no token in env, it is visible inside the sandbox; the secret is secrets.<name>", name, k)
-		case strings.HasPrefix(k, "env."):
-			s.Env[strings.TrimPrefix(k, "env.")] = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -241,6 +239,50 @@ func def(p *string, v string) {
 	if *p == "" {
 		*p = v
 	}
+}
+
+// envOf is the env mapping's scalars, an empty string kept: EXTRA: "" overrides the image's value.
+func envOf(data []byte) map[string]string {
+	out := map[string]string{}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return out
+	}
+	if e := child(doc.Content[0], "env"); e != nil && e.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(e.Content); i += 2 {
+			if v := e.Content[i+1]; v.Kind == yaml.ScalarNode && v.Tag != "!!null" {
+				out[e.Content[i].Value] = v.Value
+			}
+		}
+	}
+	return out
+}
+
+// WithEnv returns the spec with an env mapping of keys, in order, added to its top level; one it already has is an error.
+func WithEnv(data []byte, keys []string, env map[string]string, comment string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("not a mapping at the top level")
+	}
+	root := doc.Content[0]
+	if child(root, "env") != nil {
+		return nil, errors.New("it already has env")
+	}
+	m := &yaml.Node{Kind: yaml.MappingNode}
+	for _, k := range keys {
+		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k}, &yaml.Node{Kind: yaml.ScalarNode, Value: env[k], Style: yaml.DoubleQuotedStyle})
+	}
+	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "env", HeadComment: comment}, m)
+	var b bytes.Buffer
+	e := yaml.NewEncoder(&b)
+	e.SetIndent(2)
+	if err := e.Encode(&doc); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), e.Close()
 }
 
 // Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,

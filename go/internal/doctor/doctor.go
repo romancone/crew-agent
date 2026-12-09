@@ -149,13 +149,9 @@ func Run(o Options) Report {
 
 func (r *run) config(stale bool) {
 	f := r.p.File()
-	if _, err := os.Stat(f); err != nil {
-		r.miss("config.runspec", "%s — run: crew setup --project %s", f, r.Project)
-		return
-	}
 	s, err := r.p.Load()
 	if err != nil {
-		r.miss("config.runspec", "ERROR: %v", err)
+		r.miss("config.runspec", "%v", err)
 		return
 	}
 	r.spec = s
@@ -266,7 +262,7 @@ func (r *run) agentEnv() {
 	if r.spec != nil {
 		env = r.spec.Env
 	} else {
-		_, env = agentenv.Parse(r.p.AgentEnv)
+		_, env = agentenv.Parse(b)
 	}
 	r.envValues(env, "agent.env ")
 	if tokEnv.Match(b) {
