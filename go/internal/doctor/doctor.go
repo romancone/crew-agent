@@ -105,7 +105,7 @@ func (r *run) miss(id, f string, a ...any) {
 var (
 	intRe  = regexp.MustCompile(`^[0-9]+$`)
 	wallRe = regexp.MustCompile(`^[0-9]+[smh]$`)
-	badEnv = regexp.MustCompile(`^[A-Za-z_]+=(["']|.*[[:space:]]$)`)
+	badEnv = regexp.MustCompile(`^[A-Za-z_]+=.*[[:space:]]$`)
 	tokEnv = regexp.MustCompile(`(?m)^(export )?ANTHROPIC_AUTH_TOKEN=`)
 	expEnv = regexp.MustCompile(`(?m)^export `)
 )
@@ -271,7 +271,7 @@ func (r *run) agentEnv() {
 		r.ok("env.token", "no token in agent.env")
 	}
 	if expEnv.Match(b) {
-		r.warn("env.export", "agent.env has 'export' lines — --env-file wants bare KEY=value")
+		r.warn("env.export", "agent.env has 'export' lines — write KEY=value")
 	}
 	var bad string
 	for i, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
@@ -280,9 +280,9 @@ func (r *run) agentEnv() {
 		}
 	}
 	if bad == "" {
-		r.ok("env.bare", "agent.env values bare")
+		r.ok("env.bare", "no agent.env value ends in whitespace")
 	} else {
-		r.miss("env.bare", "agent.env line(s) %squoted or ending in whitespace — --env-file passes both literally into the sandbox; write KEY=value bare", bad)
+		r.miss("env.bare", "agent.env line(s) %sending in whitespace — it is part of the value", bad)
 	}
 }
 

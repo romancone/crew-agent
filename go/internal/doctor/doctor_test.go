@@ -66,7 +66,7 @@ func TestDoctor(t *testing.T) {
 			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK}},
 		"token in agent.env":  {setup: legacy("ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
 		"export in agent.env": {setup: legacy("export X=1\n"), want: map[string]Status{"env.export": Warn}},
-		"quoted value":        {setup: legacy("Y=\"q\"\n"), want: map[string]Status{"env.bare": Missing}},
+		"quoted value":        {setup: legacy("Y=\"q\"\n"), want: map[string]Status{"env.bare": OK}},
 		"trailing blank":      {setup: legacy("Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
 		"secret world-readable": {setup: then(func(t *testing.T, home string) {
 			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
