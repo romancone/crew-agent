@@ -15,6 +15,7 @@ import (
 func TestDerive(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CREW_HOME", "")
 	p := project.New("p")
 	os.MkdirAll(p.Home, 0o700)
 	os.WriteFile(p.Spec, []byte(testutil.Spec(t, home, "/w/code", filepath.Join(p.Home, "secret"))), 0o600)
@@ -36,6 +37,7 @@ func TestDerive(t *testing.T) {
 
 func TestDeriveWithoutSetup(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
 	if _, err := derive("nope"); err == nil || !strings.Contains(err.Error(), "crew setup") {
 		t.Fatalf("got %v", err)
 	}
@@ -44,6 +46,7 @@ func TestDeriveWithoutSetup(t *testing.T) {
 // crew eval runs exactly one example: none, two, or an unknown one runs nothing.
 func TestOneExample(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CREW_HOME", "")
 	root, _ := filepath.Abs("../../..")
 	if got := Examples(root); !contains(got, "go-build-env") || !contains(got, "sandbox-report") {
 		t.Fatalf("examples %v", got)

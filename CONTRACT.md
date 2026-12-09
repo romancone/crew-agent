@@ -4,7 +4,7 @@ The plugin runs one implementation task at a time in a Docker Sandbox and report
 
 ## 1. Configuration
 
-One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned, since jobs are found under the root they started in.
+One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned and no sandbox kept for recovery, since jobs are found under the root they started in.
 
 | Key | Required | Optional, with defaults |
 |---|---|---|
@@ -12,7 +12,7 @@ One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' 
 | `secrets.<name>` | exactly one: `command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `ref` (a 1Password `op://` reference) | |
 | `env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` — literal strings, passed into the sandbox verbatim; never `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` | any other variable, such as `CLAUDE_CODE_*` and `API_TIMEOUT_MS` |
 | `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m\|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
-| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file outside `CODE_REPO`, mounted read-only; default the plugin's `agent/system.md`) |
+| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file in a directory of its own, outside `CODE_REPO` — that whole directory is mounted read-only; default the plugin's `agent/system.md`) |
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
 

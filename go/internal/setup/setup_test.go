@@ -20,6 +20,7 @@ func world(t *testing.T) (home, repo string) {
 	t.Helper()
 	home, _ = filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
+	t.Setenv("CREW_HOME", "")
 	testutil.FakeSbx(t, home)
 	repo = filepath.Join(home, "code")
 	testutil.GitRepo(t, repo)

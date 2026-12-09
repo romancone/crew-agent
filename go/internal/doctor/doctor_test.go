@@ -97,6 +97,7 @@ func TestDoctor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, _ := filepath.EvalSymlinks(t.TempDir())
 			t.Setenv("HOME", home)
+			t.Setenv("CREW_HOME", "")
 			for _, e := range c.env {
 				k, v, _ := strings.Cut(e, "=")
 				t.Setenv(k, v)

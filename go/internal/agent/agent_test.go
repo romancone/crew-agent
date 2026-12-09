@@ -36,6 +36,7 @@ func newWorld(t *testing.T) world {
 	os.WriteFile(filepath.Join(bin, "sbx"), []byte(fakeSbx), 0o755)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("HOME", home)
+	t.Setenv("CREW_HOME", "")
 	repo := testutil.GitRepo(t, filepath.Join(home, "code"))
 	proj := filepath.Join(home, ".crew", "p")
 	os.MkdirAll(filepath.Join(proj, "tasks"), 0o700)
@@ -152,6 +153,9 @@ func TestSpawnRefusals(t *testing.T) {
 		}, SecretMounted},
 		"secret under a read dir": {func(t *testing.T, w world) SpawnOptions {
 			return SpawnOptions{Task: w.task, N: "001", Reads: []string{w.proj}}
+		}, SecretMounted},
+		"secret under /": {func(t *testing.T, w world) SpawnOptions {
+			return SpawnOptions{Task: w.task, N: "001", Reads: []string{"/"}}
 		}, SecretMounted},
 		"job running": {func(t *testing.T, w world) SpawnOptions {
 			d := filepath.Join(w.proj, "jobs", "20261201", "000000-x-run-001")

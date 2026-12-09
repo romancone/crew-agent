@@ -53,5 +53,5 @@ args:
   # crew_signalFile:
   #   default: <project dir>/signal
   # crew_systemPrompt:
-  #   description: the agent's system prompt, a host file outside the code repository; unset, the plugin's own
+  #   description: the agent's system prompt, a host file in a directory of its own, outside the code repository; unset, the plugin's own
   #   default: <absolute path to the prompt>

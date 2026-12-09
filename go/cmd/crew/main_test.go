@@ -32,7 +32,7 @@ func TestCommandLine(t *testing.T) {
 		{[]string{"cancel"}, 2},
 	} {
 		cmd := exec.Command(bin, c.args...)
-		cmd.Env = append(os.Environ(), "CREW_PLUGIN_ROOT="+root, "HOME="+t.TempDir())
+		cmd.Env = append(os.Environ(), "CREW_PLUGIN_ROOT="+root, "HOME="+t.TempDir(), "CREW_HOME=")
 		out, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != c.code {
 			t.Errorf("crew %s: exit %d, want %d", strings.Join(c.args, " "), cmd.ProcessState.ExitCode(), c.code)

@@ -246,7 +246,7 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		ro = append(ro, filepath.Dir(prompt))
 	}
 	for _, d := range ro {
-		if strings.HasPrefix(secret, realpath(d)+"/") {
+		if prefix := strings.TrimSuffix(realpath(d), "/") + "/"; strings.HasPrefix(secret, prefix) {
 			return nil, refuse(SecretMounted, "%s contains SECRET_FILE — it would be mounted into the sandbox", d)
 		}
 	}
