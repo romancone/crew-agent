@@ -45,6 +45,7 @@ const (
 	SecretRelative Reason = "secret-relative"
 	QuoteInPath    Reason = "quote-in-path"
 	SecretInRepo   Reason = "secret-in-repo"
+	SecretIsSpec   Reason = "secret-is-spec"
 	BadTemplate    Reason = "bad-template"
 	RepoInit       Reason = "repo-init"
 	NoToken        Reason = "no-token"
@@ -244,6 +245,9 @@ func Run(o Options) error {
 	}
 	if strings.HasPrefix(secret, repo+"/") {
 		return refuse(SecretInRepo, "ERROR: the secret file cannot live under the code repository — it is mounted into the sandbox")
+	}
+	if filepath.Clean(secret) == p.Spec {
+		return refuse(SecretIsSpec, "ERROR: the secret file cannot be the spec, %s", p.Spec)
 	}
 	if o.Template != "" && !templateRe.MatchString(o.Template) {
 		return refuse(BadTemplate, "ERROR: --template takes an image reference — letters, digits and . _ / : @ - only")

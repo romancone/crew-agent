@@ -145,9 +145,10 @@ func TestEmpty(t *testing.T) {
 	}
 }
 
-// Retarget points the runspec at another repository and lets jobs and the signal default to its new directory; everything else is kept.
+// Retarget points the runspec at another repository, lets jobs and the signal default to its new directory and drops the own prompt; everything else is kept.
 func TestRetarget(t *testing.T) {
-	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g")
+	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g",
+		"# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
 	out, err := Retarget(in, "/h/.crew/p/eval/code")
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestRetarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.CodeRepo != "/h/.crew/p/eval/code" || s.JobDir != "/h/.crew/p/eval/jobs" || s.SignalFile != "/h/.crew/p/eval/signal" {
+	if s.CodeRepo != "/h/.crew/p/eval/code" || s.JobDir != "/h/.crew/p/eval/jobs" || s.SignalFile != "/h/.crew/p/eval/signal" || s.SystemPrompt != "" {
 		t.Errorf("repo %s jobs %s signal %s", s.CodeRepo, s.JobDir, s.SignalFile)
 	}
 	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" || !reflect.DeepEqual(s.Env, shippedEnv) {

@@ -42,6 +42,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on Linux and macOS.
 ## Branches and releases
 
 - **`dev` takes every change**, as a pull request. **`main` is what users install**, and changes only by a release pull request from `dev`.
+- **`next` batches fixes without a release.** It stays a draft pull request to `dev`; CI runs on every push, and marking it ready and merging publishes the batch as one pre-release.
 - **A change to `go/` bumps `version`** in `plugin.json` in the same pull request; CI fails otherwise, because each version's binaries are built once.
 - **No tag is pushed by hand.** A push to `dev` with a new version publishes the GitHub pre-release `v<version>`, with both binaries and `SHA256SUMS`, which the shim fetches. Merging the release pull request into `main` promotes it to the latest release.
 - **`<owner>/crew-agent@dev`** as the marketplace installs the development channel.
@@ -67,7 +68,7 @@ A job that cannot be collected — the closing commit fails, the fetch fails, or
 
 ## crew eval
 
-Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
+Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there, with the plugin's prompt in place of `crew_systemPrompt`. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
 
 ## crew link
 
