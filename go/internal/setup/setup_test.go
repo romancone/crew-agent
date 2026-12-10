@@ -144,8 +144,11 @@ func TestRefusals(t *testing.T) {
 		"relative secret": {func(o *Options, _, _ string) { o.SecretFile = "rel/s" }, SecretRelative},
 		"secret in repo":  {func(o *Options, _, repo string) { o.SecretFile = filepath.Join(repo, "s") }, SecretInRepo},
 		"quote in path":   {func(o *Options, home, _ string) { o.SecretFile = filepath.Join(home, "a'b") }, QuoteInPath},
-		"bad template":    {func(o *Options, _, _ string) { o.Template = "x y" }, BadTemplate},
-		"project exists":  {func(o *Options, home, _ string) { exists(home) }, Exists},
+		"secret is spec": {func(o *Options, home, _ string) {
+			o.SecretFile = filepath.Join(home, ".crew", "p", "x", "..", "sbxenv.yaml")
+		}, SecretIsSpec},
+		"bad template":   {func(o *Options, _, _ string) { o.Template = "x y" }, BadTemplate},
+		"project exists": {func(o *Options, home, _ string) { exists(home) }, Exists},
 		"spec link dangles": {func(o *Options, home, _ string) {
 			d := filepath.Join(home, ".crew", "p")
 			os.MkdirAll(d, 0o700)
