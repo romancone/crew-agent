@@ -19,22 +19,16 @@ func TestDoctor(t *testing.T) {
 		t.Skip("the stand-in sbx is a shell script")
 	}
 	root, _ := filepath.Abs("../../..")
-	tpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.runspec"))
-	envTpl, _ := os.ReadFile(filepath.Join(root, "templates", "agent.env"))
-	const goodEnv = "ANTHROPIC_BASE_URL=https://api.example.test/x\nAGENT_MODEL=m\n"
+	tpl, _ := os.ReadFile(filepath.Join(root, "templates", "sbxenv.yaml"))
 	valid := func(t *testing.T, home string) {
 		d := mk(t, filepath.Join(home, ".crew", "p"))
 		repo := testutil.GitRepo(t, filepath.Join(home, "code"))
 		sec := filepath.Join(d, "secret")
 		write(t, sec, "tok\n", 0o600)
-		write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, repo, sec), 0o600)
-		write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+		write(t, filepath.Join(d, "sbxenv.yaml"), testutil.Spec(t, home, repo, sec), 0o600)
 	}
 	then := func(f func(t *testing.T, home string)) func(t *testing.T, home string) {
 		return func(t *testing.T, home string) { valid(t, home); f(t, home) }
-	}
-	envWith := func(s string) func(t *testing.T, home string) {
-		return then(func(t *testing.T, home string) { write(t, filepath.Join(home, ".crew", "p", "agent.env"), s, 0o600) })
 	}
 	cases := map[string]struct {
 		setup func(t *testing.T, home string)
@@ -43,22 +37,27 @@ func TestDoctor(t *testing.T) {
 	}{
 		"valid": {setup: valid, want: map[string]Status{
 			"config.runspec": OK, "config.sbxenv": OK, "config.branch": OK, "config.identity": OK, "config.jobdir": OK, "config.signal": OK,
-			"config.maxturns": OK, "config.maxwall": OK, "config.size": OK,
-			"env.file": OK, "env.url": OK, "env.model": OK, "env.token": OK, "env.bare": OK,
+			"config.maxturns": OK, "config.maxwall": OK, "config.size": OK, "env.url": OK, "env.model": OK,
 			"secret.file": OK, "secret.mode": OK, "plugin.bin": OK, "plugin.files": OK,
 			"sbx.version": OK, "sbx.daemon": OK, "sbx.virt": OK, "sbx.auth": OK, "sbx.policy": OK, "sbx.template": Warn,
 		}},
-		"no runspec": {setup: func(t *testing.T, home string) { mk(t, filepath.Join(home, ".crew", "p")) },
-			want: map[string]Status{"config.runspec": Missing, "env.file": Missing, "secret.locator": Missing}},
+		"no spec": {setup: func(t *testing.T, home string) { mk(t, filepath.Join(home, ".crew", "p")) },
+			want: map[string]Status{"config.runspec": Missing, "secret.locator": Missing}},
 		"placeholders": {setup: func(t *testing.T, home string) {
-			d := mk(t, filepath.Join(home, ".crew", "p"))
-			write(t, filepath.Join(d, "agent.runspec"), string(tpl), 0o600)
-			write(t, filepath.Join(d, "agent.env"), string(envTpl), 0o600)
+			write(t, filepath.Join(mk(t, filepath.Join(home, ".crew", "p")), "sbxenv.yaml"), string(tpl), 0o600)
 		}, want: map[string]Status{"config.placeholders": Warn, "config.repo": Missing, "env.url": Missing, "env.model": Missing}},
-		"token in agent.env":  {setup: envWith(goodEnv + "ANTHROPIC_AUTH_TOKEN=x\n"), want: map[string]Status{"env.token": Missing}},
-		"export in agent.env": {setup: envWith(goodEnv + "export X=1\n"), want: map[string]Status{"env.export": Warn}},
-		"quoted value":        {setup: envWith(goodEnv + "Y=\"q\"\n"), want: map[string]Status{"env.bare": Missing}},
-		"trailing blank":      {setup: envWith(goodEnv + "Z=trail \n"), want: map[string]Status{"env.bare": Missing}},
+		"token in env": {setup: then(func(t *testing.T, home string) {
+			f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+			b, _ := os.ReadFile(f)
+			write(t, f, strings.Replace(string(b), "env:\n", "env:\n  ANTHROPIC_AUTH_TOKEN: \"x\"\n", 1), 0o600)
+		}), want: map[string]Status{"config.runspec": Missing}},
+		"own prompt": {setup: then(func(t *testing.T, home string) {
+			write(t, filepath.Join(home, "prompt.md"), "You are an agent.\n", 0o644)
+			ownPrompt(t, home, filepath.Join(home, "prompt.md"))
+		}), want: map[string]Status{"config.prompt": OK}},
+		"own prompt absent": {setup: then(func(t *testing.T, home string) {
+			ownPrompt(t, home, filepath.Join(home, "none.md"))
+		}), want: map[string]Status{"config.prompt": Missing}},
 		"secret world-readable": {setup: then(func(t *testing.T, home string) {
 			os.Chmod(filepath.Join(home, ".crew", "p", "secret"), 0o644)
 		}), want: map[string]Status{"secret.mode": Missing}},
@@ -70,8 +69,7 @@ func TestDoctor(t *testing.T) {
 		}), want: map[string]Status{"secret.file": Missing}},
 		"repo not git": {setup: func(t *testing.T, home string) {
 			d := mk(t, filepath.Join(home, ".crew", "p"))
-			write(t, filepath.Join(d, "agent.runspec"), fill(string(tpl), home, filepath.Join(home, "nope"), filepath.Join(d, "secret")), 0o600)
-			write(t, filepath.Join(d, "agent.env"), goodEnv, 0o600)
+			write(t, filepath.Join(d, "sbxenv.yaml"), testutil.Spec(t, home, filepath.Join(home, "nope"), filepath.Join(d, "secret")), 0o600)
 		}, want: map[string]Status{"config.repo": Missing, "secret.file": Missing}},
 		"detached HEAD": {setup: then(func(t *testing.T, home string) {
 			exec.Command("git", "-C", filepath.Join(home, "code"), "checkout", "-q", "--detach").Run()
@@ -99,6 +97,7 @@ func TestDoctor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, _ := filepath.EvalSymlinks(t.TempDir())
 			t.Setenv("HOME", home)
+			t.Setenv("CREW_HOME", "")
 			for _, e := range c.env {
 				k, v, _ := strings.Cut(e, "=")
 				t.Setenv(k, v)
@@ -125,11 +124,6 @@ func TestCode(t *testing.T) {
 	}
 }
 
-func fill(tpl, home, repo, secret string) string {
-	r := strings.NewReplacer("<project>", "p", "<home>", home, "<absolute path to the code repo>", repo, "<secret file>", secret)
-	return r.Replace(tpl)
-}
-
 func mk(t *testing.T, d string) string {
 	t.Helper()
 	if err := os.MkdirAll(d, 0o700); err != nil {
@@ -144,4 +138,11 @@ func write(t *testing.T, f, s string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 	os.Chmod(f, mode)
+}
+
+// ownPrompt sets crew_systemPrompt in project p's spec.
+func ownPrompt(t *testing.T, home, path string) {
+	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	write(t, f, string(b)+"  crew_systemPrompt:\n    default: "+path+"\n", 0o600)
 }

@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 
-	"crew-agent/internal/agentenv"
 	"crew-agent/internal/job"
 	"crew-agent/internal/osx"
 	"crew-agent/internal/plugin"
@@ -24,7 +23,7 @@ import (
 
 const (
 	sbxMin    = "0.39"
-	sbxTested = "0.55.0"
+	sbxTested = "0.56.0"
 )
 
 // Bins are the plugin's bin/ entries the doctor checks: the shim. This host's binary is the one running — built, or fetched by the shim.
@@ -105,9 +104,6 @@ func (r *run) miss(id, f string, a ...any) {
 var (
 	intRe  = regexp.MustCompile(`^[0-9]+$`)
 	wallRe = regexp.MustCompile(`^[0-9]+[smh]$`)
-	badEnv = regexp.MustCompile(`^[A-Za-z_]+=(["']|.*[[:space:]]$)`)
-	tokEnv = regexp.MustCompile(`(?m)^(export )?ANTHROPIC_AUTH_TOKEN=`)
-	expEnv = regexp.MustCompile(`(?m)^export `)
 )
 
 // Run prints the checks and returns their findings.
@@ -148,29 +144,33 @@ func Run(o Options) Report {
 }
 
 func (r *run) config(stale bool) {
-	if _, err := os.Stat(r.p.Runspec); err != nil {
-		r.miss("config.runspec", "%s — run: crew setup --project %s", r.p.Runspec, r.Project)
-		return
-	}
+	f := r.p.Spec
 	s, err := r.p.Load()
 	if err != nil {
-		r.miss("config.runspec", "ERROR: %v", err)
+		r.miss("config.runspec", "%v", err)
 		return
 	}
 	r.spec = s
-	r.ok("config.runspec", "%s", r.p.Runspec)
+	r.ok("config.runspec", "%s", f)
 	for _, v := range s.Flat {
 		if strings.Contains(v, "<") {
-			r.warn("config.placeholders", "runspec still carries <placeholders>")
+			r.warn("config.placeholders", "%s still carries <placeholders>", filepath.Base(f))
 			break
 		}
 	}
-	if !stale && sbx.Ok("env", "--help") {
-		out, _ := sbx.Combined("env", "plan", "--no-input", r.p.Runspec)
-		if m := regexp.MustCompile(`(?m)^ *error:(.*)$`).FindStringSubmatch(out); m != nil {
-			r.warn("config.sbxenv", "sbx env refuses the runspec: %s", strings.TrimPrefix(m[1], " "))
+	if s.SystemPrompt != "" {
+		if fi, err := os.Stat(s.SystemPrompt); err == nil && fi.Mode().IsRegular() {
+			r.ok("config.prompt", "crew_systemPrompt %s", s.SystemPrompt)
 		} else {
-			r.ok("config.sbxenv", "sbx env accepts the runspec")
+			r.miss("config.prompt", "crew_systemPrompt %s is not a file", s.SystemPrompt)
+		}
+	}
+	if !stale && sbx.Ok("env", "--help") {
+		out, _ := sbx.Combined("env", "plan", "--no-input", f)
+		if m := regexp.MustCompile(`(?m)^ *error:(.*)$`).FindStringSubmatch(out); m != nil {
+			r.warn("config.sbxenv", "sbx env refuses %s: %s", filepath.Base(f), strings.TrimPrefix(m[1], " "))
+		} else {
+			r.ok("config.sbxenv", "sbx env accepts %s", filepath.Base(f))
 		}
 	}
 	repo := s.CodeRepo
@@ -246,42 +246,23 @@ func (r *run) config(stale bool) {
 }
 
 func (r *run) agentEnv() {
-	b, err := os.ReadFile(r.p.AgentEnv)
-	if err != nil {
-		r.miss("env.file", "%s — run: crew setup --project %s", r.p.AgentEnv, r.Project)
-		return
+	if r.spec != nil {
+		r.envValues(r.spec.Env, "env.")
 	}
-	r.ok("env.file", "%s", r.p.AgentEnv)
-	r.url = agentenv.Value(r.p.AgentEnv, "ANTHROPIC_BASE_URL")
-	r.model = agentenv.Value(r.p.AgentEnv, "AGENT_MODEL")
+}
+
+// envValues checks the endpoint and the model; where prefixes the key in a finding.
+func (r *run) envValues(env map[string]string, where string) {
+	r.url, r.model = env["ANTHROPIC_BASE_URL"], env["AGENT_MODEL"]
 	if r.url != "" && !strings.Contains(r.url, "<") {
 		r.ok("env.url", "ANTHROPIC_BASE_URL set")
 	} else {
-		r.miss("env.url", "agent.env ANTHROPIC_BASE_URL unset or a placeholder")
+		r.miss("env.url", "%sANTHROPIC_BASE_URL unset or a placeholder", where)
 	}
 	if r.model != "" && !strings.Contains(r.model, "<") {
 		r.ok("env.model", "AGENT_MODEL=%s", r.model)
 	} else {
-		r.miss("env.model", "agent.env AGENT_MODEL unset or a placeholder")
-	}
-	if tokEnv.Match(b) {
-		r.miss("env.token", "agent.env carries ANTHROPIC_AUTH_TOKEN — it would be visible inside the sandbox; locate it from the runspec instead")
-	} else {
-		r.ok("env.token", "no token in agent.env")
-	}
-	if expEnv.Match(b) {
-		r.warn("env.export", "agent.env has 'export' lines — --env-file wants bare KEY=value")
-	}
-	var bad string
-	for i, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
-		if badEnv.MatchString(l) {
-			bad += fmt.Sprintf("%d ", i+1)
-		}
-	}
-	if bad == "" {
-		r.ok("env.bare", "agent.env values bare")
-	} else {
-		r.miss("env.bare", "agent.env line(s) %squoted or ending in whitespace — --env-file passes both literally into the sandbox; write KEY=value bare", bad)
+		r.miss("env.model", "%sAGENT_MODEL unset or a placeholder", where)
 	}
 }
 

@@ -81,8 +81,9 @@ func (r *run) probe(secretOK bool) {
 		if r.model != "" {
 			model = "--model " + r.model + " "
 		}
-		reply, _ := sbx.Run("exec", "-e", "ANTHROPIC_AUTH_TOKEN="+sbx.Placeholder(set2), "--env-file", r.p.AgentEnv, name, "bash", "-lc",
+		exec := append(append([]string{"exec"}, r.spec.EnvArgs()...), "-e", "ANTHROPIC_AUTH_TOKEN="+sbx.Placeholder(set2), name, "bash", "-lc",
 			"timeout 300 claude --bare "+model+"--system-prompt-file "+filepath.Join(scratch, "sp.md")+" -p 'Reply with exactly: OK' --max-turns 1 </dev/null 2>/dev/null | tail -1")
+		reply, _ := sbx.Run(exec...)
 		reply = strings.TrimRight(reply, "\n")
 		switch {
 		case strings.Contains(reply, "OK"):

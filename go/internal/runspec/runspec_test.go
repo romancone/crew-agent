@@ -8,14 +8,15 @@ import (
 	"testing"
 )
 
-// shipped is the plugin's templates/agent.runspec as crew setup fills it, with each old → new applied once.
+// shipped is the plugin's templates/sbxenv.yaml as crew setup fills it, with each old → new applied once.
 func shipped(t *testing.T, edits ...string) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../../templates/agent.runspec")
+	b, err := os.ReadFile("../../../templates/sbxenv.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := strings.NewReplacer("<project>", "p", "<home>", "/h", "<absolute path to the code repo>", "/w/code", "<secret file>", "/h/.crew/p/secret").Replace(string(b))
+	s := strings.NewReplacer("<project>", "p", "<project dir>", "/h/.crew/p", "<absolute path to the code repo>", "/w/code", "<secret file>", "/h/.crew/p/secret",
+		"https://<endpoint-host>/<anthropic-compatible-base>", "https://api.example.test/x", "<model-name>", "m").Replace(string(b))
 	for i := 0; i+1 < len(edits); i += 2 {
 		if !strings.Contains(s, edits[i]) {
 			t.Fatalf("the template has no %q", edits[i])
@@ -27,10 +28,15 @@ func shipped(t *testing.T, edits ...string) []byte {
 
 const secretLine = "command: cat '/h/.crew/p/secret'"
 
+// shippedEnv is the template's env as crew setup fills it.
+var shippedEnv = map[string]string{"ANTHROPIC_BASE_URL": "https://api.example.test/x", "AGENT_MODEL": "m", "API_TIMEOUT_MS": "1200000",
+	"CLAUDE_CODE_ATTRIBUTION_HEADER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "65535",
+	"DISABLE_ERROR_REPORTING": "1", "DISABLE_FEEDBACK_COMMAND": "1", "DISABLE_TELEMETRY": "1"}
+
 // An accepted runspec loads into the fields spawn and doctor use, crew's defaults filled in.
 func TestLoad(t *testing.T) {
 	defaults := Spec{CodeRepo: "/w/code", Template: DefaultTemplate, Memory: "2g", MaxTurns: "300", MaxWall: "6h", MaxIdle: "30m",
-		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}}
+		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}, Env: shippedEnv}
 	cases := map[string]struct {
 		data func(t *testing.T) []byte
 		edit func(s *Spec)
@@ -53,9 +59,12 @@ func TestLoad(t *testing.T) {
 			return shipped(t, "memory: 2g", "memory: 4g   # bigger", "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: '/x/jobs'",
 				"# crew_signalFile:\n  #   default: /h/.crew/p/signal", "crew_signalFile:\n    default: /x/signal")
 		}, func(s *Spec) { s.Memory, s.JobDir, s.SignalFile = "4g", "/x/jobs", "/x/signal" }},
+		"own prompt": {func(t *testing.T) []byte {
+			return shipped(t, "# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
+		}, func(s *Spec) { s.SystemPrompt = "/x/prompt.md" }},
 		"flow style": {func(t *testing.T) []byte {
 			return []byte("workspace: {path: /w/code, clone: true}\nsandboxOptions: {memory: 3g}\nsecrets:\n  anthropic: {command: \"cat /h/s\"}\n")
-		}, func(s *Spec) { s.Memory, s.Secret.File = "3g", "/h/s" }},
+		}, func(s *Spec) { s.Memory, s.Secret.File, s.Env = "3g", "/h/s", map[string]string{} }},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -82,6 +91,7 @@ func TestRefusals(t *testing.T) {
 		"bash runspec":    {func(t *testing.T) []byte { return []byte("CODE_REPO=/w/code\nTEMPLATE=x\n") }, BashRunspec},
 		"other command":   {func(t *testing.T) []byte { return shipped(t, secretLine, "command: echo token") }, BadCommand},
 		"literal token":   {func(t *testing.T) []byte { return shipped(t, secretLine, "value: sk-literal") }, LiteralToken},
+		"token in env":    {func(t *testing.T) []byte { return shipped(t, `AGENT_MODEL: "m"`, `ANTHROPIC_API_KEY: "sk"`) }, LiteralToken},
 		"two secrets":     {func(t *testing.T) []byte { return shipped(t, secretLine, secretLine+"\n  other:\n    ref: op://v/i/f") }, TwoSecrets},
 		"list at the top": {func(t *testing.T) []byte { return []byte("- a\n- b\n") }, BadYAML},
 	}
@@ -149,7 +159,29 @@ func TestRetarget(t *testing.T) {
 	if s.CodeRepo != "/h/.crew/p/eval/code" || s.JobDir != "/h/.crew/p/eval/jobs" || s.SignalFile != "/h/.crew/p/eval/signal" {
 		t.Errorf("repo %s jobs %s signal %s", s.CodeRepo, s.JobDir, s.SignalFile)
 	}
-	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" {
+	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" || !reflect.DeepEqual(s.Env, shippedEnv) {
 		t.Errorf("lost settings: %+v", s)
+	}
+}
+
+// The spec's environment becomes sbx exec flags in key order.
+func TestEnvArgs(t *testing.T) {
+	s := &Spec{Env: map[string]string{"B": "2", "A": "x=1"}}
+	if got := strings.Join(s.EnvArgs(), " "); got != "-e A=x=1 -e B=2" {
+		t.Fatalf("%s", got)
+	}
+}
+
+// An explicitly empty env value is kept, to override the image's; a null one is absent.
+func TestEnvEmpty(t *testing.T) {
+	s, err := Parse("x", shipped(t, `DISABLE_TELEMETRY: "1"`, `DISABLE_TELEMETRY: ""`, `API_TIMEOUT_MS: "1200000"`, `API_TIMEOUT_MS:`), "/h/.crew/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := s.Env["DISABLE_TELEMETRY"]; !ok || v != "" {
+		t.Errorf("empty value lost: %q %v", v, ok)
+	}
+	if _, ok := s.Env["API_TIMEOUT_MS"]; ok {
+		t.Error("a null value is set")
 	}
 }

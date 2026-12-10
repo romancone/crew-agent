@@ -1,12 +1,25 @@
-// Package testutil holds what the tests share: a git repository and a stand-in sbx.
+// Package testutil holds what the tests share: a git repository, a stand-in sbx and the agent's spec.
 package testutil
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// Spec is the plugin's templates/sbxenv.yaml for project p as crew setup fills it, endpoint https://api.example.test/x, model m.
+// Tests call it from go/internal/<package>/.
+func Spec(t *testing.T, home, repo, secret string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../../templates/sbxenv.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.NewReplacer("<project>", "p", "<project dir>", home, "<absolute path to the code repo>", repo, "<secret file>", secret,
+		"https://<endpoint-host>/<anthropic-compatible-base>", "https://api.example.test/x", "<model-name>", "m").Replace(string(b))
+}
 
 // GitRepo makes dir a git repository on branch main with one empty commit and its own identity.
 func GitRepo(t *testing.T, dir string) string {
@@ -20,7 +33,7 @@ func GitRepo(t *testing.T, dir string) string {
 	return dir
 }
 
-// FakeSbx puts a stand-in sbx first on PATH: healthy, signed in, no sandboxes, no templates, version FAKE_VERSION or 0.55.0.
+// FakeSbx puts a stand-in sbx first on PATH: healthy, signed in, no sandboxes, no templates, version FAKE_VERSION or 0.56.0.
 // FAKE_STALE set makes it report a daemon that needs a restart; FAKE_TEMPLATES replaces the template list.
 func FakeSbx(t *testing.T, dir string) {
 	t.Helper()
@@ -30,7 +43,7 @@ func FakeSbx(t *testing.T, dir string) {
 case "$*" in
   "ls") [ -n "$FAKE_STALE" ] && echo "sbx daemon needs to restart"; echo "No sandboxes found" ;;
   "ls --json") echo "[]" ;;
-  "version") echo "sbx version v${FAKE_VERSION:-0.55.0} abc" ;;
+  "version") echo "sbx version v${FAKE_VERSION:-0.56.0} abc" ;;
   "diagnose") printf 'Daemon — healthy\nVirtualization — supported\nAuthentication — authenticated\n' ;;
   "template ls --json") echo "${FAKE_TEMPLATES:-[]}" ;;
 esac

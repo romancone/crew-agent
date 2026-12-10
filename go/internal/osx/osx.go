@@ -2,9 +2,11 @@
 package osx
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -54,4 +56,22 @@ func ModeString(path string) (perm string, full string, err error) {
 	perm = strconv.FormatUint(uint64(fi.Mode().Perm()), 8)
 	owner, group := ownerGroup(fi)
 	return perm, fmt.Sprintf("%s %s:%s", perm, owner, group), nil
+}
+
+// WriteFile replaces path whole at mode 0600: the old file stays until the new one is complete.
+func WriteFile(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	return nil
 }

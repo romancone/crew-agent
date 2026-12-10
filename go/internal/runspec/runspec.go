@@ -1,5 +1,5 @@
-// Package runspec reads ~/.crew/<project>/agent.runspec: Docker Sandboxes
-// environment-file keys (sbxenv.yaml) plus crew's own crew_* args.
+// Package runspec reads the agent's spec, ~/.crew/<project>/sbxenv.yaml:
+// Docker Sandboxes environment-file keys plus crew's own crew_* args.
 package runspec
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -48,7 +49,11 @@ type Spec struct {
 	MaxIdle    string
 	JobDir     string
 	SignalFile string
-	Secret     Secret
+	// SystemPrompt is the agent's system prompt, a host file; empty is the plugin's own.
+	SystemPrompt string
+	Secret       Secret
+	// Env is the agent's environment, env.<KEY>: literal strings.
+	Env map[string]string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -101,7 +106,7 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if err != nil {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
-	s := &Spec{Flat: flat}
+	s := &Spec{Flat: flat, Env: envOf(data)}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -123,6 +128,8 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.JobDir = v
 		case k == "args.crew_signalFile.default":
 			s.SignalFile = v
+		case k == "args.crew_systemPrompt.default":
+			s.SystemPrompt = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -140,6 +147,9 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 				return nil, refuse(BadCommand, "%s: %s — the command is one of: cat '<file>', /usr/bin/security find-generic-password -s <service> -a <account> -w", name, k)
 			}
 		}
+	}
+	if err := NoToken(name, s.Env); err != nil {
+		return nil, err
 	}
 	if sources > 1 {
 		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
@@ -164,6 +174,20 @@ func (s *Spec) SizeArgs() []string {
 	a := []string{"--memory", s.Memory}
 	if s.CPUs != "" {
 		a = append(a, "--cpus", s.CPUs)
+	}
+	return a
+}
+
+// EnvArgs are the sbx exec flags for the agent's environment, in key order.
+func (s *Spec) EnvArgs() []string {
+	keys := make([]string, 0, len(s.Env))
+	for k := range s.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var a []string
+	for _, k := range keys {
+		a = append(a, "-e", k+"="+s.Env[k])
 	}
 	return a
 }
@@ -222,7 +246,35 @@ func def(p *string, v string) {
 	}
 }
 
-// Retarget returns the runspec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
+// NoToken refuses an environment that carries the model token: it would be visible inside the sandbox
+// and in the host's process list.
+func NoToken(name string, env map[string]string) error {
+	for _, k := range []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		if env[k] != "" {
+			return refuse(LiteralToken, "%s: %s — no token in the agent's environment; the secret is secrets.<name>", name, k)
+		}
+	}
+	return nil
+}
+
+// envOf is the env mapping's scalars, an empty string kept: EXTRA: "" overrides the image's value.
+func envOf(data []byte) map[string]string {
+	out := map[string]string{}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return out
+	}
+	if e := child(doc.Content[0], "env"); e != nil && e.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(e.Content); i += 2 {
+			if v := e.Content[i+1]; v.Kind == yaml.ScalarNode && v.Tag != "!!null" {
+				out[e.Content[i].Value] = v.Value
+			}
+		}
+	}
+	return out
+}
+
+// Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
 // so jobs and the signal default to the directory the result is written to.
 func Retarget(data []byte, repo string) ([]byte, error) {
 	var doc yaml.Node

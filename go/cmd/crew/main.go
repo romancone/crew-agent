@@ -25,9 +25,9 @@ The token is never an argument: --token-stdin reads it from stdin, otherwise set
 
 // flags are the options every subcommand shares; rest is what is left in order.
 type flags struct {
-	project, repo, url, model, secretFile, template, task, cancel string
-	probe, tokenStdin                                             bool
-	reads, rest                                                   []string
+	project, repo, url, model, secretFile, template, task, cancel, prompt string
+	probe, tokenStdin                                                     bool
+	reads, rest                                                           []string
 }
 
 func die(code int, f string, a ...any) {
@@ -73,6 +73,9 @@ func parse(cmd string, args []string) flags {
 			i++
 		case "--read":
 			f.reads = append(f.reads, need(i))
+			i++
+		case "--prompt":
+			f.prompt = need(i)
 			i++
 		case "--token-stdin":
 			f.tokenStdin = true
@@ -167,7 +170,7 @@ func main() {
 		if len(f.rest) > 0 {
 			dir = f.rest[len(f.rest)-1]
 		}
-		exitOn(agent.Watch(agent.WatchOptions{Project: f.project, Task: f.task, Reads: f.reads, Dir: dir, Root: root()}))
+		exitOn(agent.Watch(agent.WatchOptions{Project: f.project, Task: f.task, Reads: f.reads, Prompt: f.prompt, Dir: dir, Root: root()}))
 	case "eval":
 		names := f.rest
 		self, _ := os.Executable()

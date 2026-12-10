@@ -1,5 +1,5 @@
 // Package eval runs tests/evals/<name>/task.md as a real job, then the eval's check.sh in a fresh sandbox on a clone of the result.
-// The job runs in ~/.crew/<project>/eval/: the project's runspec and agent.env, pointed at a throwaway repository there.
+// The job runs in ~/.crew/<project>/eval/: the project's spec, pointed at a throwaway repository there.
 package eval
 
 import (
@@ -15,6 +15,7 @@ import (
 
 	"crew-agent/internal/agent"
 	"crew-agent/internal/doctor"
+	"crew-agent/internal/osx"
 	"crew-agent/internal/project"
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
@@ -110,8 +111,15 @@ func one(o Options, name string) (pass bool) {
 	shell.Ok("git", "-C", repo, "reset", "-q", "--hard", base)
 	shell.Ok("git", "-C", repo, "clean", "-qfd")
 
-	if doctor.Run(doctor.Options{Project: o.Project, Root: o.Root, Out: io.Discard}).Code() != 0 {
-		return fail("crew doctor --project %s reports MISSING items — run it and fix them first", o.Project)
+	var checks strings.Builder
+	if doctor.Run(doctor.Options{Project: o.Project, Root: o.Root, Out: &checks}).Code() != 0 {
+		fail("crew doctor --project %s reports MISSING items — fix them first:", o.Project)
+		for _, l := range strings.Split(checks.String(), "\n") {
+			if strings.HasPrefix(l, "  MISSING") {
+				fmt.Fprintln(o.Out, l)
+			}
+		}
+		return false
 	}
 	os.MkdirAll(filepath.Join(p.Home, "tasks"), 0o755)
 	os.MkdirAll(filepath.Join(p.Home, "evals"), 0o755)
@@ -229,31 +237,27 @@ func one(o Options, name string) (pass bool) {
 	return true
 }
 
-// derive writes ~/.crew/<name>/eval/: the project's runspec pointed at a throwaway repository there, and its agent.env.
+// derive writes ~/.crew/<name>/eval/: the project's spec pointed at a throwaway repository there.
 // The secret locator is the project's own; jobs and the signal stay inside eval/.
 func derive(name string) (string, error) {
 	src := project.New(name)
-	data, err := os.ReadFile(src.Runspec)
+	data, err := os.ReadFile(src.Spec)
 	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.Runspec, name)
-	}
-	env, err := os.ReadFile(src.AgentEnv)
-	if err != nil {
-		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.AgentEnv, name)
+		return "", fmt.Errorf("%s not found — run: crew setup --project %s", src.Spec, name)
 	}
 	ename := name + "/eval"
 	ep := project.New(ename)
 	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"))
 	if err != nil {
-		return "", fmt.Errorf("%s: %v", src.Runspec, err)
+		return "", fmt.Errorf("%s: %v", src.Spec, err)
 	}
 	if err := os.MkdirAll(ep.Home, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(ep.Runspec, rs, 0o600); err != nil {
+	if err := osx.WriteFile(ep.Spec, rs); err != nil {
 		return "", err
 	}
-	return ename, os.WriteFile(ep.AgentEnv, env, 0o600)
+	return ename, nil
 }
 
 func finished(dir string) bool {

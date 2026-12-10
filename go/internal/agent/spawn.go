@@ -33,6 +33,7 @@ const (
 	LockHeld       Reason = "lock-held"
 	TaskMissing    Reason = "task-missing"
 	NoType         Reason = "no-type"
+	PromptMissing  Reason = "prompt-missing"
 	BadN           Reason = "bad-n"
 	ReadMissing    Reason = "read-missing"
 	RepoNotGit     Reason = "repo-not-git"
@@ -156,6 +157,14 @@ func prepare(name string, w io.Writer) (*env, func(), error) {
 	return e, unlock, nil
 }
 
+// promptFile is the agent's system prompt: crew_systemPrompt, else the plugin's own.
+func promptFile(s *runspec.Spec, root string) string {
+	if s.SystemPrompt != "" {
+		return realpath(s.SystemPrompt)
+	}
+	return filepath.Join(root, "agent", "system.md")
+}
+
 func realpath(p string) string {
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		p = r
@@ -182,7 +191,12 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	if err != nil {
 		return nil, refuse(TaskMissing, "task file not found: %s", o.Task)
 	}
-	if !typeRe.Match(task) {
+	prompt := promptFile(s, o.Root)
+	if s.SystemPrompt != "" {
+		if fi, err := os.Stat(prompt); err != nil || !fi.Mode().IsRegular() {
+			return nil, refuse(PromptMissing, "crew_systemPrompt is not a file: %s", s.SystemPrompt)
+		}
+	} else if !typeRe.Match(task) {
 		return nil, refuse(NoType, "task file has no valid 'Type:' line (feature|refactor|bugfix|investigation): %s", o.Task)
 	}
 	if !nRe.MatchString(o.N) {
@@ -214,21 +228,25 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	if !s.SizeOK() {
 		return nil, refuse(BadSize, "sandboxOptions.memory must be <n>m|g and cpus a positive integer (got %s, %s)", s.Memory, orUnset(s.CPUs))
 	}
-	url := agentenv.Value(e.p.AgentEnv, "ANTHROPIC_BASE_URL")
-	if url == "" || strings.Contains(url, "<") || agentenv.Value(e.p.AgentEnv, "AGENT_MODEL") == "" {
-		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.AgentEnv)
+	url := s.Env["ANTHROPIC_BASE_URL"]
+	if url == "" || strings.Contains(url, "<") || s.Env["AGENT_MODEL"] == "" {
+		return nil, refuse(EnvIncomplete, "%s must set ANTHROPIC_BASE_URL and AGENT_MODEL", e.p.Spec)
 	}
 	secretArgs := doctor.SecretArgs(s.Secret)
 	if secretArgs == nil {
-		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.Runspec)
+		return nil, refuse(NoSecret, "%s must declare exactly one secret — secrets.<name>.command or .ref", e.p.Spec)
 	}
 	taskFile := realpath(o.Task)
 	secret := "/nonexistent"
 	if s.Secret.File != "" {
 		secret = realpath(s.Secret.File)
 	}
-	for _, d := range append([]string{filepath.Dir(o.Task)}, o.Reads...) {
-		if strings.HasPrefix(secret, realpath(d)+"/") {
+	ro := append([]string{filepath.Dir(o.Task)}, o.Reads...)
+	if s.SystemPrompt != "" {
+		ro = append(ro, filepath.Dir(prompt))
+	}
+	for _, d := range ro {
+		if prefix := strings.TrimSuffix(realpath(d), "/") + "/"; strings.HasPrefix(secret, prefix) {
 			return nil, refuse(SecretMounted, "%s contains SECRET_FILE — it would be mounted into the sandbox", d)
 		}
 	}
@@ -248,13 +266,16 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	os.WriteFile(running, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
 	sb := job.Sandbox(e.p.Name, dir)
 	mounts := []string{repo, filepath.Dir(taskFile) + ":ro"}
-	watchArgs := []string{"watch", "--project", e.p.Name, "--task", taskFile}
+	watchArgs := []string{"watch", "--project", e.p.Name, "--task", taskFile, "--prompt", prompt}
 	for _, d := range o.Reads {
 		d = realpath(d)
 		watchArgs = append(watchArgs, "--read", d)
 		if !contains(mounts, d+":ro") {
 			mounts = append(mounts, d+":ro")
 		}
+	}
+	if d := filepath.Dir(prompt) + ":ro"; s.SystemPrompt != "" && !contains(mounts, d) {
+		mounts = append(mounts, d)
 	}
 	mounts = append(mounts, dir, o.Root+":ro")
 

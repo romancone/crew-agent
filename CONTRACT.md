@@ -4,16 +4,19 @@ The plugin runs one implementation task at a time in a Docker Sandbox and report
 
 ## 1. Configuration
 
-Two files under `~/.crew/<project>/`, read by `crew`. Nothing else on the host is read.
+One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned and no sandbox kept for recovery, since jobs are found under the root they started in.
 
-| File | Required | Optional, with defaults |
+| Key | Required | Optional, with defaults |
 |---|---|---|
-| `agent.runspec` | YAML in Docker Sandboxes' environment-file keys (`sbxenv.yaml`), block style only. `workspace.path` (`CODE_REPO` below) — the repository the agent works on; exactly one secret: `secrets.<name>.command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `secrets.<name>.ref` (a 1Password `op://` reference) | `sandboxOptions.template` (image id or tag; default the `claude-code` sandbox image), `sandboxOptions.memory` (`<n>m|g`, 2g) and `sandboxOptions.cpus` (default every host CPU) — the VM's size; crew's own as `args.<name>.default`: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`) |
-| `agent.env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` | `CLAUDE_CODE_*`, `API_TIMEOUT_MS` — passed into the sandbox verbatim |
+| `workspace.path` | the repository the agent works on (`CODE_REPO` below) | |
+| `secrets.<name>` | exactly one: `command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `ref` (a 1Password `op://` reference) | |
+| `env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` — literal strings, passed into the sandbox verbatim; never `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` | any other variable, such as `CLAUDE_CODE_*` and `API_TIMEOUT_MS` |
+| `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m\|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
+| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file in a directory of its own, outside `CODE_REPO` — that whole directory is mounted read-only; default the plugin's `agent/system.md`) |
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
 
-Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `agent.env` sets them; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
+Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `env` gives them a value; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
 
 Project resolution, for every executable: `--project <name>`, else `$PROJECT` from the environment, else the only directory under `~/.crew/`; two or more directories and none named is an error.
 
@@ -32,7 +35,7 @@ The job id is `<YYYYMMDD>/<HHMMSS>-<task>-run-<N>`, the spawn time in **UTC**, w
 
 ### Task file schema
 
-The agent reads the task file first and follows it. The plugin's prompt fixes the parts below; everything else in the file is the Orchestrator's to write.
+The agent reads the task file first and follows it. The plugin's prompt fixes the parts below and the output schema; everything else in the file is the Orchestrator's to write. With `crew_systemPrompt` the prompt is the Orchestrator's too: it defines the task file and `output.md`, and `crew spawn` no longer requires `Type:`; a final response under 50 characters is still `empty-content`.
 
 - `Type:` — required, one of `feature`, `refactor`, `bugfix`, `investigation`. The first three change code and are validated by tests; `investigation` changes nothing and reports findings.
 - `Skill:` — optional, absolute paths to files the agent reads before working, each inside a `--read` directory. A skill file may hold a `## Task gates` section: fenced `bash` commands the agent runs after its tests, each of which must exit 0 with no output before it may report `PASS`.
@@ -88,7 +91,7 @@ Files read:
 | `trace.jsonl` | always | the full stream-json trace |
 | `.done` or `.failed` | at the end, exactly one | `.done`: the agent exited 0 with a non-empty `output.md`; `.failed`: anything else |
 
-Classifications the monitor writes, each reported the moment it is known: `infra-error` (connection dropped, timed out, reset), `rate-limit` (the model endpoint returned 429 or equivalent), `timeout` (`MAX_WALL` reached — the sandbox is stopped), `max-turns` (`MAX_TURNS` reached before the agent reported), `stalled` (no trace output for `MAX_IDLE` — the sandbox is stopped; set it above the longest single command a task runs), `cancelled` (§5), `orphaned` (§5), `uncollected` (§6 — the agent finished but its commits are not on the local branch), `no-result-event`, `api-error`, `empty-content`.
+Classifications the monitor writes, each reported the moment it is known: `infra-error` (connection dropped, timed out, reset), `rate-limit` (the model endpoint returned 429 or equivalent), `timeout` (`MAX_WALL` reached — the sandbox is stopped), `max-turns` (`MAX_TURNS` reached before the agent reported), `stalled` (no trace output for `MAX_IDLE` — the sandbox is stopped; set it above the longest single command a task runs), `cancelled` (§5), `orphaned` (§5), `uncollected` (§6 — the agent finished but its commits are not on the local branch), `no-result-event`, `api-error`, `empty-content` (a final response under 50 characters).
 
 The plugin never sleeps, counts or retries. Whether a `rate-limit` is retried, when, and how many times in a row before a human is asked, is the Orchestrator's policy applied on the Orchestrator's clock.
 
@@ -113,7 +116,7 @@ The agent works on the checked-out branch inside its private clone and never pus
 ## 7. Guarantees
 
 - Nothing inside the sandbox can write the host's `CODE_REPO`, the task file, or any `--read` directory; it can read all of them. The agent's commits reach `CODE_REPO` only through the monitor's fast-forward (§6), and they are untrusted content — including repository configuration such as `.claude/`, hooks or `CLAUDE.md` — until the Orchestrator reviews them.
-- The model credential is never in the sandbox, in `agent.env`, in a job file, or in any output of this plugin.
+- The model credential is never in the sandbox, in the spec's `env`, in a job file, or in any output of this plugin.
 - Every job ends with exactly one of `.done` or `.failed`, and every `.failed` carries a classification. There is no fourth state to infer.
 - Every change the agent made is a commit on the local branch by the time the signal line is written.
 - The sandbox is removed after its commits are fetched and its files are in the job directory; nothing of a finished job lives in `sbx` state except a sandbox kept under `uncollected`, which `error.log` and `crew doctor` both name.

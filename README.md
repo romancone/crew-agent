@@ -2,6 +2,15 @@
 
 A Claude Code plugin that runs a coding agent in a Docker Sandbox microVM. The agent works on a private clone of your repository; its commits come back to your branch when the job ends. The model token stays on the host — the sandbox only ever sees a placeholder. Whatever plans the work calls `crew spawn` with a task file and reads the result from a job directory: [CONTRACT.md](CONTRACT.md) is the whole interface.
 
+## Why
+
+- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint.
+- **Isolation** — each job is a microVM on a private clone: full autonomy, no prompts, for short tasks or long ones where mistakes are cheap. Only its commits reach your branch.
+- **Distribution** — the agent's tools come from a prebuilt image; pin it by digest in the spec and every host runs the same.
+- **Nothing lost** — whatever the agent left uncommitted is committed before the sandbox goes.
+- **Bounded** — turns, wall time and idle time are capped; a hung agent is stopped rather than burning your allowance.
+- **Any model** — any Anthropic-compatible endpoint: a local or open-weight model, at the cost you choose.
+
 ## Before you start
 
 - **Claude Code**, signed in.
@@ -56,6 +65,49 @@ crew eval sandbox-report
 ```
 
 With one project under `~/.crew/`, `--project` is optional everywhere.
+
+## The agent's spec
+
+2.1 writes `~/.crew/myapp/sbxenv.yaml`. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
+
+```yaml
+schemaVersion: "1"
+agent: claude
+
+workspace:
+  path: <absolute path to the code repo>  # cloned into the sandbox; the agent never writes it
+  clone: true
+
+sandboxOptions:
+  memory: 2g
+  # cpus: 4
+  # template: docker.io/docker/sandbox-templates:claude-code
+
+secrets:
+  anthropic:
+    command: cat '<secret file>'          # read on the host; the sandbox sees a placeholder
+
+env:                                      # literal strings, visible inside the sandbox: never a token
+  ANTHROPIC_BASE_URL: "https://<endpoint-host>/<anthropic-compatible-base>"
+  AGENT_MODEL: "<model-name>"
+  API_TIMEOUT_MS: "1200000"
+  CLAUDE_CODE_ATTRIBUTION_HEADER: "0"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  CLAUDE_CODE_MAX_OUTPUT_TOKENS: "65535"
+  DISABLE_ERROR_REPORTING: "1"
+  DISABLE_FEEDBACK_COMMAND: "1"
+  DISABLE_TELEMETRY: "1"
+
+args:                                     # crew's own limits
+  crew_maxTurns:
+    default: "300"
+  crew_maxWall:
+    default: "6h"                         # then the job stops: timeout
+  crew_maxIdle:
+    default: "30m"                        # no agent output this long: stalled
+```
+
+To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
 
 ## 3. Run a task
 

@@ -1,9 +1,11 @@
-// Package setup writes ~/.crew/<project>/agent.runspec and agent.env from the plugin's templates, and the token into the secret file; crew secret replaces the token alone.
+// Package setup writes ~/.crew/<project>/sbxenv.yaml from the plugin's template, and the token into the secret file; crew secret replaces the token alone.
 // A flag answers its question; a missing one is asked (stdin, Enter takes the default) — with --token-stdin stdin is the token's, so every flag is required.
 package setup
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -104,20 +106,7 @@ func writeToken(path, tok string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".secret-*")
-	if err != nil {
-		return err
-	}
-	_, werr := f.WriteString(tok + "\n")
-	if err := errors.Join(werr, f.Close()); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	return nil
+	return osx.WriteFile(path, []byte(tok+"\n"))
 }
 
 // Secret replaces the token in the project's secret file; an empty token leaves the file as it is.
@@ -201,10 +190,12 @@ func Run(o Options) error {
 	if !nameRe.MatchString(name) {
 		return refuse(BadName, "ERROR: project name must be letters, digits, . _ -")
 	}
-	userHome, _ := os.UserHomeDir()
-	home := filepath.Join(userHome, ".crew", name)
-	if _, err := os.Stat(filepath.Join(home, "agent.runspec")); err == nil {
-		return refuse(Exists, "ERROR: %s/agent.runspec exists — edit the files there, or remove the directory to start over", home)
+	p := project.New(name)
+	home := p.Home
+	if _, err := os.Lstat(p.Spec); err == nil {
+		return refuse(Exists, "ERROR: %s exists — edit it, or remove the directory to start over", p.Spec)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	top, _ := shell.Git(".", "rev-parse", "--show-toplevel")
 	repo, err := ask("The agent's code repository (absolute path, main working tree; a new path becomes an empty repository)", top, o.Repo)
@@ -284,37 +275,26 @@ func Run(o Options) error {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return err
 	}
-	rs, err := os.ReadFile(filepath.Join(o.Root, "templates", "agent.runspec"))
+	tpl, err := os.ReadFile(filepath.Join(o.Root, "templates", "sbxenv.yaml"))
 	if err != nil {
 		return err
 	}
-	env, err := os.ReadFile(filepath.Join(o.Root, "templates", "agent.env"))
-	if err != nil {
-		return err
-	}
-	runspec := perLine(string(rs), func(l string) string {
+	spec := perLine(string(tpl), func(l string) string {
 		l = strings.ReplaceAll(l, "<project>", name)
-		l = strings.ReplaceAll(l, "<home>", userHome)
+		l = strings.ReplaceAll(l, "<project dir>", home)
 		l = strings.Replace(l, "<absolute path to the code repo>", repo, 1)
 		l = strings.Replace(l, "<secret file>", secret, 1)
+		l = strings.Replace(l, `"https://<endpoint-host>/<anthropic-compatible-base>"`, quote(url), 1)
+		l = strings.Replace(l, `"<model-name>"`, quote(model), 1)
 		if o.Template != "" && strings.HasPrefix(l, "  # template: ") {
 			l = `  template: "` + o.Template + `"`
 		}
 		return l
 	})
-	agentEnv := perLine(string(env), func(l string) string {
-		l = strings.ReplaceAll(l, "<project>", name)
-		l = strings.Replace(l, "https://<endpoint-host>/<anthropic-compatible-base>", url, 1)
-		return strings.Replace(l, "<model-name>", model, 1)
-	})
-	if err := os.WriteFile(filepath.Join(home, "agent.runspec"), []byte(runspec), 0o600); err != nil {
+	if err := osx.WriteFile(p.Spec, []byte(spec)); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(home, "agent.env"), []byte(agentEnv), 0o600); err != nil {
-		return err
-	}
-	fmt.Fprintf(o.Out, "  wrote    %s\n", filepath.Join(home, "agent.runspec"))
-	fmt.Fprintf(o.Out, "  wrote    %s\n", filepath.Join(home, "agent.env"))
+	fmt.Fprintf(o.Out, "  wrote    %s\n", p.Spec)
 	fmt.Fprintln(o.Out)
 	doctor.Run(doctor.Options{Project: name, Root: o.Root, Out: o.Out})
 	fmt.Fprintf(o.Out, "Next: crew doctor --project %s --probe, then crew eval --project %s sandbox-report\n", name, name)
@@ -322,6 +302,15 @@ func Run(o Options) error {
 		fmt.Fprintf(o.Out, "The agent's token is not there yet — run: crew secret --project %s\n", name)
 	}
 	return nil
+}
+
+// quote is s as a YAML double-quoted scalar.
+func quote(s string) string {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func perLine(s string, f func(string) string) string {
