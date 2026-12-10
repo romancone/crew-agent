@@ -23,7 +23,7 @@ import (
 
 const (
 	sbxMin    = "0.39"
-	sbxTested = "0.55.0"
+	sbxTested = "0.56.0"
 )
 
 // Bins are the plugin's bin/ entries the doctor checks: the shim. This host's binary is the one running — built, or fetched by the shim.
