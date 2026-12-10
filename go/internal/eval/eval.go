@@ -111,8 +111,15 @@ func one(o Options, name string) (pass bool) {
 	shell.Ok("git", "-C", repo, "reset", "-q", "--hard", base)
 	shell.Ok("git", "-C", repo, "clean", "-qfd")
 
-	if doctor.Run(doctor.Options{Project: o.Project, Root: o.Root, Out: io.Discard}).Code() != 0 {
-		return fail("crew doctor --project %s reports MISSING items — run it and fix them first", o.Project)
+	var checks strings.Builder
+	if doctor.Run(doctor.Options{Project: o.Project, Root: o.Root, Out: &checks}).Code() != 0 {
+		fail("crew doctor --project %s reports MISSING items — fix them first:", o.Project)
+		for _, l := range strings.Split(checks.String(), "\n") {
+			if strings.HasPrefix(l, "  MISSING") {
+				fmt.Fprintln(o.Out, l)
+			}
+		}
+		return false
 	}
 	os.MkdirAll(filepath.Join(p.Home, "tasks"), 0o755)
 	os.MkdirAll(filepath.Join(p.Home, "evals"), 0o755)

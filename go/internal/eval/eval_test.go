@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -55,5 +56,30 @@ func TestOneExample(t *testing.T) {
 		if rc := Run(Options{Names: names, Root: root, Out: io.Discard}); rc != 2 {
 			t.Errorf("%v: exit %d, want 2", names, rc)
 		}
+	}
+}
+
+// A MISSING doctor check stops the eval and is printed, not only counted.
+func TestDoctorMissingPrinted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CREW_HOME", "")
+	testutil.FakeSbx(t, home)
+	t.Setenv("FAKE_STALE", "1")
+	p := project.New("p")
+	os.MkdirAll(p.Home, 0o700)
+	os.WriteFile(filepath.Join(p.Home, "secret"), []byte("k\n"), 0o600)
+	os.WriteFile(p.Spec, []byte(testutil.Spec(t, home, "/w/code", filepath.Join(p.Home, "secret"))), 0o600)
+	name, err := derive("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := filepath.Abs("../../..")
+	var out bytes.Buffer
+	if one(Options{Project: name, Root: root, Out: &out}, "sandbox-report") {
+		t.Fatal("passed with a stale sbx daemon")
+	}
+	if !strings.Contains(out.String(), "FAIL sandbox-report") || !strings.Contains(out.String(), "\n  MISSING  sbx was upgraded") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }
