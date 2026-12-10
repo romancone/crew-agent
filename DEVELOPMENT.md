@@ -41,12 +41,12 @@ CI (`.github/workflows/ci.yml`) runs `make check` on Linux and macOS.
 
 ## Branches and releases
 
-- **`dev` takes every change**, as a pull request. **`main` is what users install**, and changes only by a release pull request from `dev`.
-- **`next` batches fixes without a release.** It stays a draft pull request to `dev`; CI runs on every push, and marking it ready and merging publishes the batch as one pre-release. Before merging, bring `next` up to date with `dev` and push, so the version check reruns against the current `dev`.
+- **`dev` takes every change**, as a pull request; a maintainer pushes a change that leaves the version alone directly. **`main` is what users install**, and changes only by a release pull request from `dev`.
+- **`next` batches version bumps without a release.** It stays a draft pull request to `dev`; CI runs on every push, and marking it ready and merging publishes the batch as one pre-release. Before merging, bring `next` up to date with `dev` and push, so the version check reruns against the current `dev`.
 - **A change to `go/` bumps `version`** in `plugin.json` in the same pull request; CI fails otherwise, because each version's binaries are built once.
 - **No tag is pushed by hand.** A push to `dev` with a new version publishes the GitHub pre-release `v<version>`, with both binaries and `SHA256SUMS`, which the shim fetches. Merging the release pull request into `main` promotes it to the latest release.
 - **`<owner>/crew-agent@dev`** as the marketplace installs the development channel.
-- **`.github/ruleset.json`** holds `dev` and `main` to pull requests with passing checks; a maintainer applies it once with `gh api repos/{owner}/{repo}/rulesets --input .github/ruleset.json`.
+- **`.github/ruleset.json`** holds `dev` and `main` to pull requests with passing checks, which repository admins bypass; a maintainer applies it once with `gh api repos/{owner}/{repo}/rulesets --input .github/ruleset.json`.
 
 Claude Code updates installed copies only when the version changes. After an update, restart any session that spawns agents. Every job's `output.md` records the plugin version, the image and the `sbx` version.
 
