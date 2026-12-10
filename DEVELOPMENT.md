@@ -67,7 +67,7 @@ A job that cannot be collected — the closing commit fails, the fetch fails, or
 
 ## crew eval
 
-Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
+Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there, with the plugin's prompt in place of `crew_systemPrompt`. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
 
 ## crew link
 

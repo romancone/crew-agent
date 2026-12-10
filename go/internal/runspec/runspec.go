@@ -274,8 +274,8 @@ func envOf(data []byte) map[string]string {
 	return out
 }
 
-// Retarget returns the spec with workspace.path set to repo and crew_jobDir and crew_signalFile removed,
-// so jobs and the signal default to the directory the result is written to.
+// Retarget returns the spec with workspace.path set to repo and crew_jobDir, crew_signalFile and crew_systemPrompt removed,
+// so jobs and the signal default to the directory the result is written to and the job runs the plugin's prompt.
 func Retarget(data []byte, repo string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -297,7 +297,7 @@ func Retarget(data []byte, repo string) ([]byte, error) {
 	}
 	if args := child(root, "args"); args != nil {
 		for i := 0; i+1 < len(args.Content); {
-			if k := args.Content[i].Value; k == "crew_jobDir" || k == "crew_signalFile" {
+			if k := args.Content[i].Value; k == "crew_jobDir" || k == "crew_signalFile" || k == "crew_systemPrompt" {
 				args.Content = append(args.Content[:i], args.Content[i+2:]...)
 				continue
 			}
