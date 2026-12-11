@@ -64,15 +64,51 @@ crew doctor --probe
 crew eval sandbox-report
 ```
 
-**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale.
+**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale; 5.2 explains it.
 
 ```bash
 crew warm
 ```
 
-With one project under `~/.crew/`, `--project` is optional everywhere.
+With one project under `~/.crew/`, `--project` is optional everywhere. Section 5 explains the spec 2.1 writes.
 
-## The agent's spec
+## 3. Run a task
+
+**3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.
+
+```bash
+printf 'Type: feature\n\nAdd a README.md with one line: hello.\n' > ~/task-001.md
+```
+
+**3.2** Runs it as attempt `001`. It prints the job directory and returns; the agent works in the background.
+
+```bash
+crew spawn --task ~/task-001.md 001
+```
+
+**3.3** When the job ends, its directory holds `.done` or `.failed`, the agent's report in `output.md`, and the agent's commits are on your branch:
+
+```bash
+cat ~/.crew/myapp/jobs/*/*-task-001-run-001/output.md
+```
+
+Stop a running job with `crew cancel <job directory>`. Inside Claude Code, `/crew-agent:spawn-agent` does 3.2 for you.
+
+## 4. Update and remove
+
+**4.1** Updates the plugin; `crew` follows on its own:
+
+```bash
+claude plugin update crew-agent@crew
+```
+
+**4.2** Removes a project and everything it wrote; its warm snapshot stays in `sbx` until 5.2 removes it:
+
+```bash
+rm -rf ~/.crew/myapp
+```
+
+## 5. The agent's spec
 
 2.1 writes `~/.crew/myapp/sbxenv.yaml`. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
 
@@ -115,7 +151,7 @@ args:                                     # crew's own limits
 
 To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
 
-### The project's network
+### 5.1 The project's network
 
 The global network policy is `sbx`'s own, kept per host user in `sbx`'s state, not in a file: `sbx policy init balanced` sets it, `sbx policy ls` shows it, `sbx policy allow network …` and `sbx policy deny network …` change it, and every sandbox of that user gets it. crew adds one rule to each job's sandbox: the endpoint's host and port.
 
@@ -144,43 +180,20 @@ capabilities:
 
 Every host the kit does not name follows the global policy. `sbx` takes a kit's directory whole, so crew refuses a kit that holds the project's directory or the secret file, `- .` among them. `crew doctor` validates each kit.
 
-## 3. Run a task
+### 5.2 Warm snapshots and cached templates
 
-**3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.
+`sbx` keeps every template it has pulled in its own image store, per host user, and reuses it: the pin is downloaded once, then each sandbox starts from the local copy. What starts empty in every sandbox is the project's own caches — modules, build and lint — so a task first downloads and builds what the last one already had.
 
-```bash
-printf 'Type: feature\n\nAdd a README.md with one line: hello.\n' > ~/task-001.md
-```
+`crew warm` (2.4) fills them once: a sandbox from the pin, with the spec's kits and environment, on a clone of your branch, runs `crew_warmUp` without the agent — Go's by default: module download, build, the tests compiled but never run, vet and the linters, whose findings never fail it. The sandbox is saved as a template, `crew-myapp-<hash>:warm-…`, and removed. `crew spawn` then starts each job from the newest snapshot made from the current pin and the image it names, and the job's footer says so; without one, from the pin.
 
-**3.2** Runs it as attempt `001`. It prints the job directory and returns; the agent works in the background.
+- **Stale:** a `go.sum` committed since only makes it stale; spawn still starts from it, `crew doctor` warns, and `crew warm` again replaces it.
+- **Unused:** a changed pin, or its tag pulled again to a new image, leaves it unused; `crew doctor` warns.
+- **Broken:** a snapshot that fails to start where the pin starts is removed, and the job runs from the pin.
+- `crew warm` holds the project's lock and refuses while a job runs; each run saves a new tag and removes the older ones.
 
-```bash
-crew spawn --task ~/task-001.md 001
-```
+`sbx template ls` lists the templates. Besides the pin and the snapshots, `sbx` keeps a `sandbox-kit-assembled` image for each template-and-kit combination and a `sbx-kit-src` image for each kit. `sbx template rm --force <repository>:<tag>` removes one; `crew doctor` names the snapshot. Plain `sbx template prune` leaves those kit images and deletes a pin pulled by digest, which the next sandbox then downloads again.
 
-**3.3** When the job ends, its directory holds `.done` or `.failed`, the agent's report in `output.md`, and the agent's commits are on your branch:
-
-```bash
-cat ~/.crew/myapp/jobs/*/*-task-001-run-001/output.md
-```
-
-Stop a running job with `crew cancel <job directory>`. Inside Claude Code, `/crew-agent:spawn-agent` does 3.2 for you.
-
-## Update and remove
-
-Updates the plugin; `crew` follows on its own:
-
-```bash
-claude plugin update crew-agent@crew
-```
-
-Removes a project and everything it wrote:
-
-```bash
-rm -rf ~/.crew/myapp
-```
-
-## More
+## 6. More
 
 - [CONTRACT.md](CONTRACT.md) — configuration, a job's input and output, guarantees.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — how a job runs, `crew setup` in detail, versions, and how to change the plugin.
