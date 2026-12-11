@@ -294,8 +294,7 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		return nil, &Refused{SandboxSetup, m}
 	}
 	host, port := agentenv.Host(url), agentenv.Port(url)
-	create := append([]string{"create", "--name", sb, "-t", s.Template}, s.SizeArgs()...)
-	create = append(append(create, "--clone", "claude"), mounts...)
+	create := append(append(s.CreateArgs(sb), "--clone", "claude"), mounts...)
 	if setup, err = sbx.Combined(create...); err != nil {
 		return fail("sandbox create failed")
 	}

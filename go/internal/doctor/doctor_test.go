@@ -90,6 +90,9 @@ func TestDoctor(t *testing.T) {
 		"foreign crew": {setup: then(func(t *testing.T, home string) {
 			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\necho mine\n", 0o755)
 		}), want: map[string]Status{"plugin.path": Warn}},
+		"kit valid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), want: map[string]Status{"config.kit": OK}},
+		"kit invalid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), env: []string{"FAKE_BADKIT=1"},
+			want: map[string]Status{"config.kit": Missing}},
 		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
 			want: map[string]Status{"sbx.template": OK}},
 	}
@@ -145,4 +148,11 @@ func ownPrompt(t *testing.T, home, path string) {
 	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
 	b, _ := os.ReadFile(f)
 	write(t, f, string(b)+"  crew_systemPrompt:\n    default: "+path+"\n", 0o600)
+}
+
+// addKits makes the project's directory its kit.
+func addKits(t *testing.T, home string) {
+	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	write(t, f, string(b)+"kits:\n  - .\n", 0o600)
 }

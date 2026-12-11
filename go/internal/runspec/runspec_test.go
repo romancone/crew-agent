@@ -148,8 +148,9 @@ func TestEmpty(t *testing.T) {
 // Retarget points the runspec at another repository, lets jobs and the signal default to its new directory and drops the own prompt; everything else is kept.
 func TestRetarget(t *testing.T) {
 	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g",
-		"# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
-	out, err := Retarget(in, "/h/.crew/p/eval/code")
+		"# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md",
+		"# kits:\n#   - .", "kits:\n  - .")
+	out, err := Retarget(in, "/h/.crew/p/eval/code", "/h/.crew/p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +163,33 @@ func TestRetarget(t *testing.T) {
 	}
 	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" || !reflect.DeepEqual(s.Env, shippedEnv) {
 		t.Errorf("lost settings: %+v", s)
+	}
+	if !reflect.DeepEqual(s.Kits, []string{"/h/.crew/p"}) {
+		t.Errorf("kits %v, want the project's directory", s.Kits)
+	}
+}
+
+// Kits resolve as sbx env resolves them and become sbx create flags after the size; a kit with args is refused.
+func TestKits(t *testing.T) {
+	in := shipped(t, "# kits:\n#   - .", "kits:\n  - .\n  - ./net\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip")
+	s, err := Parse("x", in, "/h/.crew/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/h/.crew/p", "/h/.crew/p/net", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip"}
+	if !reflect.DeepEqual(s.Kits, want) {
+		t.Errorf("kits %v, want %v", s.Kits, want)
+	}
+	if got := strings.Join(s.CreateArgs("sb")[:8], " "); got != "create --name sb -t "+DefaultTemplate+" --memory 2g --kit" {
+		t.Errorf("create args %s", got)
+	}
+	if none, _ := Parse("x", shipped(t), "/h/.crew/p"); len(none.Kits) != 0 || len(none.CreateArgs("sb")) != 7 {
+		t.Errorf("a spec without kits passes %v", none.CreateArgs("sb"))
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - .", "kits:\n  - source: ./tool\n    args:\n      v: \"1\""), "/h/.crew/p")
+	var e *Error
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("a kit with args: %v", err)
 	}
 }
 

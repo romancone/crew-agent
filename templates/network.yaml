@@ -1,0 +1,14 @@
+# syntax=docker/sandbox-kit:3
+# ~/.crew/<project>/network.yaml — the project's network on top of the global sbx policy; on when sbxenv.yaml lists . under kits.
+# allow opens a host the global policy denies; deny closes one it allows and wins over every allow; the rest stays global.
+schemaVersion: "3"
+kind: mixin
+displayName: project network
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - vuln.go.dev
+        # deny:
+        #   - <host>

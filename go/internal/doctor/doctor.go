@@ -173,6 +173,16 @@ func (r *run) config(stale bool) {
 			r.ok("config.sbxenv", "sbx env accepts %s", filepath.Base(f))
 		}
 	}
+	for _, k := range s.Kits {
+		if stale {
+			break
+		}
+		if out, err := sbx.Combined("kit", "validate", k); err == nil {
+			r.ok("config.kit", "kit %s valid", k)
+		} else {
+			r.miss("config.kit", "kit %s: %s", k, lastLine(sbx.StripANSI(out)))
+		}
+	}
 	repo := s.CodeRepo
 	if repo == "" {
 		repo = "/nonexistent"

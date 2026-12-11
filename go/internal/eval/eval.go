@@ -212,8 +212,7 @@ func one(o Options, name string) (pass bool) {
 		agent.DropSandboxRefs(repo, csb)
 	}()
 	say("check in a fresh sandbox %s", csb)
-	create := append([]string{"create", "--name", csb, "-t", s.Template}, s.SizeArgs()...)
-	cout, err := sbx.Combined(append(create, "--clone", "claude", repo)...)
+	cout, err := sbx.Combined(append(s.CreateArgs(csb), "--clone", "claude", repo)...)
 	os.WriteFile(logf, []byte(cout), 0o644)
 	if err != nil {
 		return fail("check sandbox create failed — %s", logf)
@@ -247,7 +246,7 @@ func derive(name string) (string, error) {
 	}
 	ename := name + "/eval"
 	ep := project.New(ename)
-	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"))
+	rs, err := runspec.Retarget(data, filepath.Join(ep.Home, "code"), src.Home)
 	if err != nil {
 		return "", fmt.Errorf("%s: %v", src.Spec, err)
 	}

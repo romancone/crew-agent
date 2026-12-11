@@ -4,7 +4,7 @@ A Claude Code plugin that runs a coding agent in a Docker Sandbox microVM. The a
 
 ## Why
 
-- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint.
+- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint, and a project's own `network.yaml` when its spec lists it.
 - **Isolation** — each job is a microVM on a private clone: full autonomy, no prompts, for short tasks or long ones where mistakes are cheap. Only its commits reach your branch.
 - **Distribution** — the agent's tools come from a prebuilt image; pin it by digest in the spec and every host runs the same.
 - **Nothing lost** — whatever the agent left uncommitted is committed before the sandbox goes.
@@ -149,4 +149,4 @@ rm -rf ~/.crew/myapp
 
 - [CONTRACT.md](CONTRACT.md) — configuration, a job's input and output, guarantees.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — how a job runs, `crew setup` in detail, versions, and how to change the plugin.
-- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"`, and check with `crew eval go-build-env`.
+- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"` — or for one project in its `network.yaml` — and check with `crew eval go-build-env`.

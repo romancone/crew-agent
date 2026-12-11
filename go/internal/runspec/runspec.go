@@ -54,6 +54,8 @@ type Spec struct {
 	Secret       Secret
 	// Env is the agent's environment, env.<KEY>: literal strings.
 	Env map[string]string
+	// Kits are the kits: entries, sbx's own key; an explicit relative path is resolved against the spec's directory.
+	Kits []string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -76,6 +78,7 @@ const (
 	LiteralToken Reason = "literal-token"
 	BadCommand   Reason = "bad-command"
 	TwoSecrets   Reason = "two-secrets"
+	BadKit       Reason = "bad-kit"
 )
 
 // Error is a refused runspec.
@@ -107,6 +110,12 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
 	s := &Spec{Flat: flat, Env: envOf(data)}
+	for _, k := range kitsOf(data) {
+		if k == "" {
+			return nil, refuse(BadKit, "%s: kits takes one reference per entry, a string — a kit with args is not supported", name)
+		}
+		s.Kits = append(s.Kits, KitRef(home, k))
+	}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -164,6 +173,45 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	return s, nil
 }
 
+// CreateArgs are sbx create's flags for sandbox name: template, VM size and kits.
+func (s *Spec) CreateArgs(name string) []string {
+	a := append([]string{"create", "--name", name, "-t", s.Template}, s.SizeArgs()...)
+	for _, k := range s.Kits {
+		a = append(a, "--kit", k)
+	}
+	return a
+}
+
+// KitRef resolves an explicit relative kit path — ., .., ./…, ../… or a relative ….zip — against dir, as sbx env does;
+// anything else, an absolute path or a registry reference, is kept.
+func KitRef(dir, k string) string {
+	if k == "." || k == ".." || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") || (strings.HasSuffix(k, ".zip") && !filepath.IsAbs(k)) {
+		return filepath.Join(dir, k)
+	}
+	return k
+}
+
+// kitsOf is the kits sequence; an entry that is not a scalar is "".
+func kitsOf(data []byte) []string {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	ks := child(doc.Content[0], "kits")
+	if ks == nil || ks.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var out []string
+	for _, k := range ks.Content {
+		if k.Kind == yaml.ScalarNode {
+			out = append(out, k.Value)
+		} else {
+			out = append(out, "")
+		}
+	}
+	return out
+}
+
 // SizeOK reports whether the VM size is one sbx create takes.
 func (s *Spec) SizeOK() bool {
 	return memoryOK.MatchString(s.Memory) && (s.CPUs == "" || cpusOK.MatchString(s.CPUs))
@@ -193,7 +241,7 @@ func (s *Spec) EnvArgs() []string {
 }
 
 // Flatten returns every non-empty scalar of a YAML mapping as <dotted.key> → value.
-// Sequences are skipped: no key crew reads is a list.
+// Sequences are skipped: kits, the one list crew reads, is read on its own.
 func Flatten(data []byte) (map[string]string, error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -274,9 +322,10 @@ func envOf(data []byte) map[string]string {
 	return out
 }
 
-// Retarget returns the spec with workspace.path set to repo and crew_jobDir, crew_signalFile and crew_systemPrompt removed,
-// so jobs and the signal default to the directory the result is written to and the job runs the plugin's prompt.
-func Retarget(data []byte, repo string) ([]byte, error) {
+// Retarget returns the spec with workspace.path set to repo, crew_jobDir, crew_signalFile and crew_systemPrompt removed,
+// and relative kits resolved against dir, the spec's own directory, so jobs and the signal default to the directory
+// the result is written to, the job runs the plugin's prompt, and the kits stay the project's.
+func Retarget(data []byte, repo, dir string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -294,6 +343,13 @@ func Retarget(data []byte, repo string) ([]byte, error) {
 		p.Value, p.Style = repo, 0
 	} else {
 		ws.Content = append(ws.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "path"}, &yaml.Node{Kind: yaml.ScalarNode, Value: repo})
+	}
+	if ks := child(root, "kits"); ks != nil && ks.Kind == yaml.SequenceNode {
+		for _, k := range ks.Content {
+			if k.Kind == yaml.ScalarNode {
+				k.Value, k.Style = KitRef(dir, k.Value), 0
+			}
+		}
 	}
 	if args := child(root, "args"); args != nil {
 		for i := 0; i+1 < len(args.Content); {
