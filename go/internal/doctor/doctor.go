@@ -19,6 +19,7 @@ import (
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
 	"crew-agent/internal/shell"
+	"crew-agent/internal/warm"
 )
 
 const (
@@ -104,6 +105,8 @@ func (r *run) miss(id, f string, a ...any) {
 var (
 	intRe  = regexp.MustCompile(`^[0-9]+$`)
 	wallRe = regexp.MustCompile(`^[0-9]+[smh]$`)
+	// sbx diagnose: "Binary version — update available: v0.56.0 (running v0.55.0)"
+	updateRe = regexp.MustCompile(`update available: (v[0-9][0-9.]*) \(running (v[0-9][0-9.]*)\)`)
 )
 
 // Run prints the checks and returns their findings.
@@ -173,6 +176,16 @@ func (r *run) config(stale bool) {
 			r.ok("config.sbxenv", "sbx env accepts %s", filepath.Base(f))
 		}
 	}
+	for _, k := range s.Kits {
+		if stale || !sbx.Ok("kit", "validate", "--help") {
+			break
+		}
+		if out, err := sbx.Combined("kit", "validate", k); err == nil {
+			r.ok("config.kit", "kit %s valid", k)
+		} else {
+			r.miss("config.kit", "kit %s: %s", k, lastLine(sbx.StripANSI(out)))
+		}
+	}
 	repo := s.CodeRepo
 	if repo == "" {
 		repo = "/nonexistent"
@@ -216,6 +229,9 @@ func (r *run) config(stale bool) {
 		for _, sb := range l {
 			if strings.HasPrefix(sb.Name, job.SandboxPrefix(r.Project)) && !live[sb.Name] {
 				r.warn("config.leftover", "sandbox left behind by a finished job: %s — its error.log says why; fetch and remove it by hand", sb.Name)
+			}
+			if pid, ok := strings.CutPrefix(sb.Name, warm.SandboxPrefix); ok && !osx.PIDAlive(pid) {
+				r.warn("config.leftover", "sandbox left behind by crew warm: %s — sbx rm --force %s", sb.Name, sb.Name)
 			}
 		}
 	}
@@ -405,6 +421,9 @@ func (r *run) runtime(stale bool) {
 	check("sbx.daemon", "Daemon — healthy", "sandboxd healthy", "sandboxd not healthy — sbx daemon restart")
 	check("sbx.virt", "Virtualization — supported", "virtualization usable", "virtualization not usable for this user — see /dev/kvm above")
 	check("sbx.auth", "Authentication — authenticated", "Docker login present", "not logged in to Docker as "+user+" — run: sbx login (device code, once)")
+	if m := updateRe.FindStringSubmatch(diag); m != nil {
+		r.warn("sbx.update", "sbx %s available, running %s — upgrade, sbx daemon restart, then crew eval before the first spawn", m[1], m[2])
+	}
 	if sbx.Ok("policy", "ls") {
 		r.ok("sbx.policy", "global network policy initialised")
 	} else {
@@ -415,6 +434,23 @@ func (r *run) runtime(stale bool) {
 		r.ok("sbx.template", "template %s present", tpl)
 	} else {
 		r.warn("sbx.template", "template %s not pulled yet — pulled on first create (~1 GB)", tpl)
+	}
+	r.warm()
+}
+
+// warm reports the project's warm snapshot, if it has one: what crew spawn starts from and whether crew warm should refresh it.
+func (r *run) warm() {
+	if r.spec == nil {
+		return
+	}
+	ref, current := warm.Find(r.p.Name, r.spec.Template, r.spec.CodeRepo)
+	switch {
+	case current:
+		r.ok("sbx.warm", "warm snapshot %s — crew spawn starts from it", ref)
+	case ref != "":
+		r.warn("sbx.warm", "warm snapshot %s predates a go.sum change — crew spawn still starts from it; crew warm --project %s refreshes it", ref, r.p.Name)
+	case len(warm.Tags(r.p.Name)) > 0:
+		r.warn("sbx.warm", "warm snapshot made from another template or another image under its name, unused — crew warm --project %s", r.p.Name)
 	}
 }
 

@@ -70,6 +70,10 @@ A job that cannot be collected — the closing commit fails, the fetch fails, or
 
 Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there, with the plugin's prompt in place of `crew_systemPrompt`. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
 
+## crew warm
+
+Creates `crew-warm-<pid>` from the pin as `crew spawn` would, runs `crew_warmUp` in the clone with `sbx exec`, stops it and saves it with `sbx template save` as `crew-<project>-<8 hex of the name>:warm-<12 hex of the pin and its image id>-<12 hex of every go.sum at HEAD>-<unix time>`. The pin's image id is its `sbx template ls --all` entry, by digest, else by repository and tag. `crew spawn` takes the newest tag with the prefix of the pin and the image it names now, `--pull never`; the go.sum part only tells `crew doctor` the snapshot is stale. `crew doctor` names the snapshot; `sbx template rm --force <it>` removes one.
+
 ## crew link
 
 Writes `~/.local/bin/crew`, a three-line script that runs the newest installed version's `crew`. A symlink would break at the next update, because the plugin's path includes its version.

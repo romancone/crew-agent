@@ -19,6 +19,11 @@ import (
 // DefaultTemplate is the sandbox image when the runspec pins none.
 const DefaultTemplate = "docker.io/docker/sandbox-templates:claude-code"
 
+// DefaultWarmUp is crew warm's command when crew_warmUp sets none: Go's module and build caches, the tests compiled
+// and never run — -exec true, so no TestMain or init starts anything — then vet's and the linters' caches, whose
+// findings do not fail it.
+const DefaultWarmUp = `go mod download && go build ./... && go test -vet=off -exec true ./... && { go vet ./... >/dev/null 2>&1; golangci-lint run ./... >/dev/null 2>&1; staticcheck ./... >/dev/null 2>&1; true; }`
+
 // SecretKind names the one source of the model token.
 type SecretKind int
 
@@ -54,6 +59,10 @@ type Spec struct {
 	Secret       Secret
 	// Env is the agent's environment, env.<KEY>: literal strings.
 	Env map[string]string
+	// Kits are the kits: entries, sbx's own key; an explicit relative path is resolved against the spec's directory.
+	Kits []string
+	// WarmUp is the command crew warm runs in the repository, in bash.
+	WarmUp string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -76,6 +85,7 @@ const (
 	LiteralToken Reason = "literal-token"
 	BadCommand   Reason = "bad-command"
 	TwoSecrets   Reason = "two-secrets"
+	BadKit       Reason = "bad-kit"
 )
 
 // Error is a refused runspec.
@@ -107,6 +117,16 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
 	s := &Spec{Flat: flat, Env: envOf(data)}
+	kits, ok := kitsOf(data)
+	if !ok {
+		return nil, refuse(BadKit, "%s: kits is a list, one reference per entry", name)
+	}
+	for _, k := range kits {
+		if k == "" {
+			return nil, refuse(BadKit, "%s: kits takes one reference per entry, a string — a kit with args is not supported", name)
+		}
+		s.Kits = append(s.Kits, KitRef(home, k))
+	}
 	sources := 0
 	for k, v := range flat {
 		switch {
@@ -130,6 +150,8 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.SignalFile = v
 		case k == "args.crew_systemPrompt.default":
 			s.SystemPrompt = v
+		case k == "args.crew_warmUp.default":
+			s.WarmUp = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -154,6 +176,11 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if sources > 1 {
 		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
 	}
+	for _, k := range s.Kits {
+		if filepath.IsAbs(k) && (within(home, k) || s.Secret.File != "" && within(s.Secret.File, k)) {
+			return nil, refuse(BadKit, "%s: kit %s holds the project's directory or the secret file — sbx takes a kit's directory whole; network.yaml goes in a directory of its own, ./network", name, k)
+		}
+	}
 	def(&s.JobDir, filepath.Join(home, "jobs"))
 	def(&s.SignalFile, filepath.Join(home, "signal"))
 	def(&s.MaxTurns, "300")
@@ -161,7 +188,64 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	def(&s.MaxIdle, "30m")
 	def(&s.Template, DefaultTemplate)
 	def(&s.Memory, "2g")
+	def(&s.WarmUp, DefaultWarmUp)
 	return s, nil
+}
+
+// CreateArgs are sbx create's flags for sandbox name: template, VM size and kits.
+func (s *Spec) CreateArgs(name string) []string {
+	a := append([]string{"create", "--name", name, "-t", s.Template}, s.SizeArgs()...)
+	for _, k := range s.Kits {
+		a = append(a, "--kit", k)
+	}
+	return a
+}
+
+// KitRef resolves an explicit relative kit path — ., .., ./…, ../… or a relative ….zip without a ':' — against dir,
+// as sbx env does; anything else, an absolute path or a registry or git reference such as org/kit:release.zip, is kept.
+func KitRef(dir, k string) string {
+	if k == "." || k == ".." || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") || (strings.HasSuffix(k, ".zip") && !filepath.IsAbs(k) && !strings.Contains(k, ":")) {
+		return filepath.Join(dir, k)
+	}
+	return k
+}
+
+// within reports whether path is dir or under it, as written or with symlinks resolved.
+func within(path, dir string) bool {
+	in := func(p, d string) bool {
+		p, d = filepath.Clean(p), filepath.Clean(d)
+		return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, "/")+"/")
+	}
+	if in(path, dir) {
+		return true
+	}
+	rp, err1 := filepath.EvalSymlinks(path)
+	rd, err2 := filepath.EvalSymlinks(dir)
+	return err1 == nil && err2 == nil && in(rp, rd)
+}
+
+// kitsOf is the kits sequence, an entry that is not a scalar ""; false when kits is there and neither a list nor empty.
+func kitsOf(data []byte) ([]string, bool) {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, true
+	}
+	ks := child(doc.Content[0], "kits")
+	if ks == nil || ks.Kind == yaml.ScalarNode && ks.Tag == "!!null" {
+		return nil, true
+	}
+	if ks.Kind != yaml.SequenceNode {
+		return nil, false
+	}
+	var out []string
+	for _, k := range ks.Content {
+		if k.Kind == yaml.ScalarNode {
+			out = append(out, k.Value)
+		} else {
+			out = append(out, "")
+		}
+	}
+	return out, true
 }
 
 // SizeOK reports whether the VM size is one sbx create takes.
@@ -193,7 +277,7 @@ func (s *Spec) EnvArgs() []string {
 }
 
 // Flatten returns every non-empty scalar of a YAML mapping as <dotted.key> → value.
-// Sequences are skipped: no key crew reads is a list.
+// Sequences are skipped: kits, the one list crew reads, is read on its own.
 func Flatten(data []byte) (map[string]string, error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -274,9 +358,10 @@ func envOf(data []byte) map[string]string {
 	return out
 }
 
-// Retarget returns the spec with workspace.path set to repo and crew_jobDir, crew_signalFile and crew_systemPrompt removed,
-// so jobs and the signal default to the directory the result is written to and the job runs the plugin's prompt.
-func Retarget(data []byte, repo string) ([]byte, error) {
+// Retarget returns the spec with workspace.path set to repo, crew_jobDir, crew_signalFile and crew_systemPrompt removed,
+// and relative kits resolved against dir, the spec's own directory, so jobs and the signal default to the directory
+// the result is written to, the job runs the plugin's prompt, and the kits stay the project's.
+func Retarget(data []byte, repo, dir string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -294,6 +379,13 @@ func Retarget(data []byte, repo string) ([]byte, error) {
 		p.Value, p.Style = repo, 0
 	} else {
 		ws.Content = append(ws.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "path"}, &yaml.Node{Kind: yaml.ScalarNode, Value: repo})
+	}
+	if ks := child(root, "kits"); ks != nil && ks.Kind == yaml.SequenceNode {
+		for _, k := range ks.Content {
+			if k.Kind == yaml.ScalarNode {
+				k.Value, k.Style = KitRef(dir, k.Value), 0
+			}
+		}
 	}
 	if args := child(root, "args"); args != nil {
 		for i := 0; i+1 < len(args.Content); {

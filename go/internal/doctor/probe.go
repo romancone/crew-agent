@@ -32,7 +32,13 @@ func (r *run) probe(secretOK bool) {
 	os.WriteFile(filepath.Join(scratch, "dummy"), []byte(base64.StdEncoding.EncodeToString([]byte("crew-doctor:doctor-dummy"))), 0o600)
 	os.WriteFile(filepath.Join(scratch, "sp.md"), []byte("You are the agent.\n"), 0o644)
 	tpl := r.template()
-	out, err := sbx.Combined("create", "--name", name, "-t", tpl, "claude", scratch)
+	create := []string{"create", "--name", name, "-t", tpl}
+	if r.spec != nil {
+		for _, k := range r.spec.Kits {
+			create = append(create, "--kit", k)
+		}
+	}
+	out, err := sbx.Combined(append(create, "claude", scratch)...)
 	if err != nil {
 		r.miss("probe.create", "sandbox create failed: %s — if it repeats: sbx -D create --name %s -t %s claude . and sandboxd's daemon.log under the sbx state dir", lastLine(sbx.StripANSI(out)), name, tpl)
 		return
