@@ -170,21 +170,10 @@ func TemplatePresent(ref string) bool {
 	if err != nil {
 		return false
 	}
-	repo := ref
-	if i := strings.Index(repo, "@"); i >= 0 {
-		repo = repo[:i]
-	}
-	if i := strings.LastIndex(repo, ":"); i >= 0 && !strings.Contains(repo[i+1:], "/") {
-		repo = repo[:i]
-	}
-	dig := ""
-	if i := strings.Index(ref, "@sha256:"); i >= 0 {
-		dig = ref[i+len("@sha256:"):]
-	}
+	repo, _, dig := refParts(ref)
 	for _, t := range ts {
 		if dig != "" {
-			x := strings.TrimPrefix(t.ID, "sha256:")
-			if x != "" && strings.HasPrefix(dig, x) {
+			if byDigest(t, dig) {
 				return true
 			}
 		} else if t.Repository == repo {
@@ -192,6 +181,43 @@ func TemplatePresent(ref string) bool {
 		}
 	}
 	return false
+}
+
+// TemplateID is the id of the local image ref names — by digest when it pins one, else by repository and tag,
+// latest without one — "" when it is not in sbx's store. A tag pulled again under the same name changes it.
+func TemplateID(ref string) string {
+	ts, err := Templates()
+	if err != nil {
+		return ""
+	}
+	repo, tag, dig := refParts(ref)
+	for _, t := range ts {
+		if dig != "" && byDigest(t, dig) ||
+			dig == "" && t.Tag == tag && (t.Repository == repo || strings.HasSuffix(t.Repository, "/"+repo)) {
+			return t.ID
+		}
+	}
+	return ""
+}
+
+// refParts splits an image reference into repository, tag (latest when none) and the hex of its digest.
+func refParts(ref string) (repo, tag, dig string) {
+	repo, tag = ref, "latest"
+	if i := strings.Index(repo, "@"); i >= 0 {
+		repo = repo[:i]
+	}
+	if i := strings.LastIndex(repo, ":"); i >= 0 && !strings.Contains(repo[i+1:], "/") {
+		repo, tag = repo[:i], repo[i+1:]
+	}
+	if i := strings.Index(ref, "@sha256:"); i >= 0 {
+		dig = ref[i+len("@sha256:"):]
+	}
+	return repo, tag, dig
+}
+
+func byDigest(t Template, dig string) bool {
+	x := strings.TrimPrefix(t.ID, "sha256:")
+	return x != "" && strings.HasPrefix(dig, x)
 }
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")

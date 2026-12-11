@@ -445,9 +445,9 @@ func (r *run) warm() {
 	case current:
 		r.ok("sbx.warm", "warm snapshot %s — crew spawn starts from it", ref)
 	case ref != "":
-		r.warn("sbx.warm", "warm snapshot %s predates go.sum — crew spawn still starts from it; crew warm --project %s refreshes it", ref, r.p.Name)
+		r.warn("sbx.warm", "warm snapshot %s predates a go.sum change — crew spawn still starts from it; crew warm --project %s refreshes it", ref, r.p.Name)
 	case len(warm.Tags(r.p.Name)) > 0:
-		r.warn("sbx.warm", "warm snapshot made from another template, unused — crew warm --project %s", r.p.Name)
+		r.warn("sbx.warm", "warm snapshot made from another template or another image under its name, unused — crew warm --project %s", r.p.Name)
 	}
 }
 

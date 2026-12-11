@@ -81,3 +81,30 @@ esac
 		t.Errorf("Version %q", v)
 	}
 }
+
+// TemplateID finds a pin by its digest, else by repository and tag, Docker Hub's short names included.
+func TestTemplateID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in sbx is a shell script")
+	}
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "sbx"), []byte(`#!/bin/sh
+echo '[{"id":"sha256:a031ae0b5e84","repository":"ghcr.io/o/sbx","tag":""},
+{"id":"sha256:old","repository":"docker.io/docker/sandbox-templates","tag":"v0"},
+{"id":"sha256:new","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"},
+{"id":"sha256:lib","repository":"docker.io/library/tpl","tag":"latest"}]'
+`), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for ref, want := range map[string]string{
+		"ghcr.io/o/sbx:v1@sha256:a031ae0b5e84a1e0":       "sha256:a031ae0b5e84",
+		"docker.io/docker/sandbox-templates:claude-code": "sha256:new",
+		"docker/sandbox-templates:claude-code":           "sha256:new",
+		"docker/sandbox-templates:v1":                    "",
+		"tpl":                                            "sha256:lib",
+		"ghcr.io/o/sbx:v1@sha256:ffff":                   "",
+	} {
+		if got := TemplateID(ref); got != want {
+			t.Errorf("TemplateID(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}

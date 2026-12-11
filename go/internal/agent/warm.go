@@ -26,7 +26,8 @@ type WarmOptions struct {
 }
 
 // Warm makes the project's warm snapshot and returns its reference: a sandbox from the pin, on a clone of CODE_REPO's
-// branch, runs crew_warmUp without the agent and is stopped, saved and removed; the project's older snapshots go.
+// branch, runs crew_warmUp without the agent and is stopped, saved under a new tag and removed; the project's other
+// snapshots go.
 func Warm(o WarmOptions) (string, error) {
 	if o.Out == nil {
 		o.Out = os.Stdout
@@ -51,11 +52,15 @@ func Warm(o WarmOptions) (string, error) {
 		DropSandboxRefs(s.CodeRepo, sb)
 	}()
 	repo := warm.Repo(e.p.Name)
-	tag := warm.Tag(s.Template, s.CodeRepo)
 	fmt.Fprintf(o.Out, "warm: sandbox %s from %s\n", sb, s.Template)
 	if out, err := sbx.Combined(append(s.CreateArgs(sb), "--clone", "claude", s.CodeRepo)...); err != nil {
 		return "", refuse(SandboxSetup, "sandbox create failed\n%s", tail(out))
 	}
+	image := sbx.TemplateID(s.Template)
+	if image == "" {
+		return "", refuse(SandboxSetup, "%s is not in sbx's image store after create — no snapshot saved", s.Template)
+	}
+	tag := warm.NewTag(s.Template, image, s.CodeRepo)
 	fmt.Fprintf(o.Out, "warm: %s\n", s.WarmUp)
 	up := exec.CommandContext(ctx, "sbx", append(append([]string{"exec"}, s.EnvArgs()...), "-w", s.CodeRepo, sb, "bash", "-lc", s.WarmUp)...)
 	up.Stdout, up.Stderr = o.Out, o.Out

@@ -32,19 +32,22 @@ exit 0
 	return log
 }
 
+// pinEntry lists the default pin as pulled, image sha256:img1.
+const pinEntry = `{"id":"sha256:img1","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"},`
+
 func entry(tag string) string {
-	return `{"id":"sha256:1","repository":"docker.io/library/crew-p","tag":"` + tag + `"}`
+	return `{"id":"sha256:1","repository":"docker.io/library/` + warm.Repo("p") + `","tag":"` + tag + `"}`
 }
 
-// crew warm creates from the pin, runs the warm-up in the repository, stops, saves the current tag, drops the older
-// snapshot and removes its sandbox.
+// crew warm creates from the pin, runs the warm-up in the repository, stops, saves a new current tag, drops every
+// other snapshot and removes its sandbox.
 func TestWarm(t *testing.T) {
 	w := newWorld(t)
-	tag := warm.Tag(runspec.DefaultTemplate, w.repo)
-	old := warm.Prefix("an older pin") + "0"
-	log := recordingSbx(t, w, "["+entry(old)+"]")
+	cur := warm.Current(runspec.DefaultTemplate, "sha256:img1", w.repo)
+	old := warm.Prefix("an older pin", "sha256:img0") + "0-1"
+	log := recordingSbx(t, w, "["+pinEntry+entry(old)+","+entry(cur+"1")+"]")
 	ref, err := Warm(WarmOptions{Project: "p", Out: io.Discard})
-	if err != nil || ref != "crew-p:"+tag {
+	if err != nil || !strings.HasPrefix(ref, warm.Repo("p")+":"+cur) || ref == warm.Repo("p")+":"+cur+"1" {
 		t.Fatalf("ref %q err %v", ref, err)
 	}
 	b, _ := os.ReadFile(log)
@@ -52,8 +55,9 @@ func TestWarm(t *testing.T) {
 	for _, want := range []string{
 		"create --name crew-warm-", "-t " + runspec.DefaultTemplate + " --memory 2g --clone claude " + w.repo + "\n",
 		"-w " + w.repo + " crew-warm-", "bash -lc " + runspec.DefaultWarmUp + "\n",
-		"\nstop crew-warm-", "\ntemplate save crew-warm-", " crew-p:" + tag + "\n",
-		"\ntemplate rm --force crew-p:" + old + "\n", "\nrm --force crew-warm-",
+		"\nstop crew-warm-", "\ntemplate save crew-warm-", " " + ref + "\n",
+		"\ntemplate rm --force " + warm.Repo("p") + ":" + old + "\n", "\ntemplate rm --force " + warm.Repo("p") + ":" + cur + "1\n",
+		"\nrm --force crew-warm-",
 	} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("no %q in\n%s", want, calls)
@@ -67,7 +71,7 @@ func TestWarm(t *testing.T) {
 // A failing warm-up saves nothing and still removes the sandbox.
 func TestWarmUpFails(t *testing.T) {
 	w := newWorld(t)
-	log := recordingSbx(t, w, "[]")
+	log := recordingSbx(t, w, "["+pinEntry[:len(pinEntry)-1]+"]")
 	t.Setenv("FAKE_WARMFAIL", "1")
 	_, err := Warm(WarmOptions{Project: "p", Out: io.Discard})
 	var r *Refused
@@ -88,11 +92,14 @@ func TestCreateArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := runspec.DefaultTemplate
+	cur := warm.Repo("p") + ":" + warm.Current(pin, "sha256:img1", w.repo) + "1"
+	stale := warm.Prefix(pin, "sha256:img1") + "aaaaaaaaaaaa-1"
 	cases := map[string]struct{ list, tpl, snap string }{
-		"none":      {"[]", pin, ""},
-		"current":   {"[" + entry(warm.Tag(pin, w.repo)) + "]", "crew-p:" + warm.Tag(pin, w.repo), "crew-p:" + warm.Tag(pin, w.repo)},
-		"stale":     {"[" + entry(warm.Prefix(pin)+"aaaaaaaaaaaa") + "]", "crew-p:" + warm.Prefix(pin) + "aaaaaaaaaaaa", "crew-p:" + warm.Prefix(pin) + "aaaaaaaaaaaa"},
-		"other pin": {"[" + entry(warm.Prefix("old")+"0") + "]", pin, ""},
+		"none":        {"[" + pinEntry[:len(pinEntry)-1] + "]", pin, ""},
+		"current":     {"[" + pinEntry + entry(cur[len(warm.Repo("p"))+1:]) + "]", cur, cur},
+		"stale":       {"[" + pinEntry + entry(stale) + "]", warm.Repo("p") + ":" + stale, warm.Repo("p") + ":" + stale},
+		"other pin":   {"[" + pinEntry + entry(warm.Prefix("old", "sha256:img1")+"0-1") + "]", pin, ""},
+		"other image": {"[" + pinEntry + entry(warm.Prefix(pin, "sha256:img0")+"0-1") + "]", pin, ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -113,13 +120,13 @@ func TestCreateArgs(t *testing.T) {
 // A snapshot that fails to start is noted and the job's sandbox comes from the pin.
 func TestSpawnSnapshotFallback(t *testing.T) {
 	w := newWorld(t)
-	log := recordingSbx(t, w, "["+entry(warm.Tag(runspec.DefaultTemplate, w.repo))+"]")
+	log := recordingSbx(t, w, "["+pinEntry+entry(warm.Current(runspec.DefaultTemplate, "sha256:img1", w.repo)+"1")+"]")
 	os.WriteFile(filepath.Join(w.home, "bin", "sbx"), []byte(`#!/bin/sh
 echo "$*" >> "$SBX_LOG"
 case "$*" in
   "template ls --all --json") cat "$SBX_TEMPLATES" ;;
   "ls --json") echo "[]" ;;
-  "create "*"-t crew-p:"*) echo "error: snapshot broken"; exit 1 ;;
+  "create "*"-t crew-p-"*) echo "error: snapshot broken"; exit 1 ;;
   "secret set-custom "*) echo "Generated placeholder: ph" ;;
 esac
 exit 0
@@ -133,7 +140,7 @@ exit 0
 	if strings.Count(string(b), "\ncreate ") != 2 || !strings.Contains(string(b), "create --name "+j.Sandbox+" -t "+runspec.DefaultTemplate+" ") {
 		t.Errorf("calls:\n%s", b)
 	}
-	if !strings.Contains(string(el), "sandbox from warm snapshot crew-p:") || !strings.Contains(string(el), "warm snapshot failed, sandbox from the pin: error: snapshot broken") {
+	if !strings.Contains(string(el), "sandbox from warm snapshot crew-p-") || !strings.Contains(string(el), "warm snapshot failed, sandbox from the pin: error: snapshot broken") {
 		t.Errorf("error.log:\n%s", el)
 	}
 }

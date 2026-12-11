@@ -72,7 +72,7 @@ Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a
 
 ## crew warm
 
-Creates `crew-warm-<pid>` from the pin as `crew spawn` would, runs `crew_warmUp` in the clone with `sbx exec`, stops it and saves it with `sbx template save` as `crew-<project>:warm-<12 hex of the pin>-<12 hex of go.sum's blob at HEAD>`. `crew spawn` takes a tag with the pin's prefix, `--pull never`; the go.sum part only tells `crew doctor` the snapshot is stale. `sbx template rm --force crew-<project>:<tag>` removes one.
+Creates `crew-warm-<pid>` from the pin as `crew spawn` would, runs `crew_warmUp` in the clone with `sbx exec`, stops it and saves it with `sbx template save` as `crew-<project>-<8 hex of the name>:warm-<12 hex of the pin and its image id>-<12 hex of every go.sum at HEAD>-<unix time>`. The pin's image id is its `sbx template ls --all` entry, by digest, else by repository and tag. `crew spawn` takes the newest tag with the prefix of the pin and the image it names now, `--pull never`; the go.sum part only tells `crew doctor` the snapshot is stale. `crew doctor` names the snapshot; `sbx template rm --force <it>` removes one.
 
 ## crew link
 

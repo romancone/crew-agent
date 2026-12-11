@@ -101,11 +101,13 @@ func TestDoctor(t *testing.T) {
 			want: map[string]Status{"config.runspec": OK}, none: []string{"config.kit"}},
 		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
 			want: map[string]Status{"sbx.template": OK}},
-		"warm current": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate)+"0")},
+		"warm current": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img1")+"0-1")},
 			want: map[string]Status{"sbx.warm": OK}},
-		"warm stale": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate)+"aaaaaaaaaaaa")},
+		"warm stale": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img1")+"aaaaaaaaaaaa-1")},
 			want: map[string]Status{"sbx.warm": Warn}},
-		"warm other pin": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix("old")+"0")},
+		"warm other pin": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix("old", "sha256:img1")+"0-1")},
+			want: map[string]Status{"sbx.warm": Warn}},
+		"warm other image": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img0")+"0-1")},
 			want: map[string]Status{"sbx.warm": Warn}},
 		"template by digest": {setup: then(func(t *testing.T, home string) {
 			f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
@@ -180,7 +182,8 @@ func addKits(t *testing.T, home string) {
 	write(t, f, string(b)+"kits:\n  - ./network\n", 0o600)
 }
 
-// snap is a template list holding one warm snapshot of project p.
+// snap is a template list holding the default pin, image sha256:img1, and one warm snapshot of project p.
 func snap(tag string) string {
-	return `[{"id":"sha256:1","repository":"docker.io/library/crew-p","tag":"` + tag + `"}]`
+	return `[{"id":"sha256:img1","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"},` +
+		`{"id":"sha256:1","repository":"docker.io/library/` + warm.Repo("p") + `","tag":"` + tag + `"}]`
 }
