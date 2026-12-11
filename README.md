@@ -64,7 +64,7 @@ crew doctor --probe
 crew eval sandbox-report
 ```
 
-**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale; 5.2 explains it.
+**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale; 6 explains it.
 
 ```bash
 crew warm
@@ -102,7 +102,7 @@ Stop a running job with `crew cancel <job directory>`. Inside Claude Code, `/cre
 claude plugin update crew-agent@crew
 ```
 
-**4.2** Removes a project and everything it wrote; its warm snapshot stays in `sbx` until 5.2 removes it:
+**4.2** Removes a project and everything it wrote; its warm snapshot stays in `sbx` (6):
 
 ```bash
 rm -rf ~/.crew/myapp
@@ -110,7 +110,9 @@ rm -rf ~/.crew/myapp
 
 ## 5. The agent's spec
 
-2.1 writes `~/.crew/myapp/sbxenv.yaml`. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
+### 5.1 `~/.crew/myapp/sbxenv.yaml`
+
+2.1 writes it. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
 
 ```yaml
 schemaVersion: "1"
@@ -151,7 +153,7 @@ args:                                     # crew's own limits
 
 To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
 
-### 5.1 The project's network
+### 5.2 The project's network
 
 The global network policy is `sbx`'s own, kept per host user in `sbx`'s state, not in a file: `sbx policy init balanced` sets it, `sbx policy ls` shows it, `sbx policy allow network …` and `sbx policy deny network …` change it, and every sandbox of that user gets it. crew adds one rule to each job's sandbox: the endpoint's host and port.
 
@@ -180,20 +182,20 @@ capabilities:
 
 Every host the kit does not name follows the global policy. `sbx` takes a kit's directory whole, so crew refuses a kit that holds the project's directory or the secret file, `- .` among them. `crew doctor` validates each kit.
 
-### 5.2 Warm snapshots and cached templates
+## 6. Warm snapshots
 
-`sbx` keeps every template it has pulled in its own image store, per host user, and reuses it: the pin is downloaded once, then each sandbox starts from the local copy. What starts empty in every sandbox is the project's own caches — modules, build and lint — so a task first downloads and builds what the last one already had.
+`sbx` downloads the pinned image once and keeps it. The project's own caches — Go modules, build, lint — start empty in every sandbox, so each task downloads and builds them again.
 
-`crew warm` (2.4) fills them once: a sandbox from the pin, with the spec's kits and environment, on a clone of your branch, runs `crew_warmUp` without the agent — Go's by default: module download, build, the tests compiled but never run, vet and the linters, whose findings never fail it. The sandbox is saved as a template, `crew-myapp-<hash>:warm-…`, and removed. `crew spawn` then starts each job from the newest snapshot made from the current pin and the image it names, and the job's footer says so; without one, from the pin.
+`crew warm` (2.4) fills them once: it runs `crew_warmUp` on a clone of your branch, without the agent, and saves the sandbox as a snapshot. `crew spawn` then starts every job from it; the job's footer names it.
 
-- **Stale:** a `go.sum` committed since only makes it stale; spawn still starts from it, `crew doctor` warns, and `crew warm` again replaces it.
-- **Unused:** a changed pin, or its tag pulled again to a new image, leaves it unused; `crew doctor` warns.
-- **Broken:** a snapshot that fails to start where the pin starts is removed, and the job runs from the pin.
-- `crew warm` holds the project's lock and refuses while a job runs; each run saves a new tag and removes the older ones.
+- After a `go.sum` change, `crew doctor` warns; run `crew warm` again.
+- After a new pin, or the pin's tag pulled to a new image, the snapshot is not used; run `crew warm` again.
+- A snapshot that fails to start is removed, and the job starts from the pin.
+- `crew warm` refuses while a job runs.
 
-`sbx template ls` lists the templates. Besides the pin and the snapshots, `sbx` keeps a `sandbox-kit-assembled` image for each template-and-kit combination and a `sbx-kit-src` image for each kit. `sbx template rm --force <repository>:<tag>` removes one; `crew doctor` names the snapshot. Plain `sbx template prune` leaves those kit images and deletes a pin pulled by digest, which the next sandbox then downloads again.
+`sbx template ls` lists the pin, the snapshots and the images `sbx` builds for kits; `sbx template rm --force <name>` removes one, and `crew doctor` names the snapshot. Avoid plain `sbx template prune`: it deletes a pin pulled by digest.
 
-## 6. More
+## 7. More
 
 - [CONTRACT.md](CONTRACT.md) — configuration, a job's input and output, guarantees.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — how a job runs, `crew setup` in detail, versions, and how to change the plugin.
