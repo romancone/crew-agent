@@ -36,6 +36,7 @@ func TestDoctor(t *testing.T) {
 		setup func(t *testing.T, home string)
 		env   []string
 		want  map[string]Status
+		none  []string // checks not reported
 	}{
 		"valid": {setup: valid, want: map[string]Status{
 			"config.runspec": OK, "config.sbxenv": OK, "config.branch": OK, "config.identity": OK, "config.jobdir": OK, "config.signal": OK,
@@ -96,6 +97,8 @@ func TestDoctor(t *testing.T) {
 		"kit valid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), want: map[string]Status{"config.kit": OK}},
 		"kit invalid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), env: []string{"FAKE_BADKIT=1"},
 			want: map[string]Status{"config.kit": Missing}},
+		"kit without sbx kit": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), env: []string{"FAKE_BADKIT=1", "FAKE_NOKIT=1"},
+			want: map[string]Status{"config.runspec": OK}, none: []string{"config.kit"}},
 		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
 			want: map[string]Status{"sbx.template": OK}},
 		"warm current": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate)+"0")},
@@ -126,6 +129,11 @@ func TestDoctor(t *testing.T) {
 			for id, want := range c.want {
 				if got, ok := rp.Status(id); !ok || got != want {
 					t.Errorf("%s: got %v (reported %v), want %v", id, got, ok, want)
+				}
+			}
+			for _, id := range c.none {
+				if got, ok := rp.Status(id); ok {
+					t.Errorf("%s reported %v", id, got)
 				}
 			}
 			if _, ok := rp.Status("sbx.stale"); ok && c.want["sbx.stale"] != Missing {

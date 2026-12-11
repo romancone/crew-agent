@@ -177,7 +177,7 @@ func (r *run) config(stale bool) {
 		}
 	}
 	for _, k := range s.Kits {
-		if stale {
+		if stale || !sbx.Ok("kit", "validate", "--help") {
 			break
 		}
 		if out, err := sbx.Combined("kit", "validate", k); err == nil {
