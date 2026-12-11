@@ -96,6 +96,12 @@ func TestDoctor(t *testing.T) {
 			want: map[string]Status{"config.kit": Missing}},
 		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
 			want: map[string]Status{"sbx.template": OK}},
+		"template by digest": {setup: then(func(t *testing.T, home string) {
+			f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+			b, _ := os.ReadFile(f)
+			write(t, f, strings.Replace(string(b), "  # template: docker.io/docker/sandbox-templates:claude-code", "  template: ghcr.io/x/sbx:v1@sha256:a031ae0b5e84a1e0", 1), 0o600)
+		}), env: []string{`FAKE_TEMPLATES=[{"id":"sha256:a031ae0b5e84a1e0","repository":"ghcr.io/x/sbx","tag":""}]`},
+			want: map[string]Status{"sbx.template": OK}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

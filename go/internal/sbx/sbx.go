@@ -146,8 +146,9 @@ type Template struct {
 
 // TemplatePresent reports whether the image is pulled: by digest when the reference pins one, else by repository.
 // A digest pull is listed under a rewritten repository; its id is the digest — its first 12 hex before sbx 0.54.1, the full sha256:… since.
+// It is untagged, so only --all lists it once no kit-assembled tag shares its id.
 func TemplatePresent(ref string) bool {
-	b, err := JSON("template", "ls")
+	b, err := JSON("template", "ls", "--all")
 	if err != nil {
 		return false
 	}
