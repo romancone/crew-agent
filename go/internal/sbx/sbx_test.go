@@ -61,7 +61,7 @@ func TestStripBanner(t *testing.T) {
 	}
 }
 
-// JSON drops the update banner should sbx print it on stdout; Version reads the version line.
+// JSON drops any box sbx prints on stdout, the update notice in any wording; Version reads the version line.
 func TestOutputParsing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in sbx is a shell script")
@@ -69,7 +69,7 @@ func TestOutputParsing(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "sbx"), []byte(`#!/bin/sh
 case "$*" in
-  "ls --json") printf '╭──╮\n│ Docker Sandboxes Update Available │\n╰──╯\n[{"name":"a"}]\n' ;;
+  "ls --json") printf '╭──╮\n│ A new version of sbx is out │\n╰──╯\n[{"name":"a"}]\n' ;;
   "version") echo "sbx version v0.54.1 abc" ;;
 esac
 `), 0o755)

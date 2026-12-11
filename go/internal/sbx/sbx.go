@@ -26,30 +26,34 @@ func Combined(args ...string) (string, error) {
 // Ok runs sbx for its exit status only.
 func Ok(args ...string) bool { return shell.Ok("sbx", args...) }
 
-// JSON is the command's --json output, without the update banner should sbx print it on stdout.
+// JSON is the command's --json output without any box: JSON never holds one, and sbx before v0.55 printed its
+// update notice on stdout.
 func JSON(args ...string) ([]byte, error) {
 	out, err := Run(append(args, "--json")...)
 	if err != nil {
 		return nil, err
 	}
-	return []byte(StripBanner(out)), nil
+	return []byte(dropBoxes(out, func(string) bool { return true })), nil
 }
 
 // StripBanner drops the boxed "Update Available" notice sbx prints after its daily update check — on stderr since
 // v0.55 — and keeps every other box. crew doctor reports the update from sbx diagnose instead.
 func StripBanner(s string) string {
+	return dropBoxes(s, func(box string) bool { return strings.Contains(box, "Update Available") })
+}
+
+// dropBoxes removes every box, ╭ to ╰, that drop selects by its text.
+func dropBoxes(s string, drop func(box string) bool) string {
 	var keep, box []string
-	update := false
 	for _, l := range strings.Split(s, "\n") {
 		t := StripANSI(l)
 		switch {
 		case box == nil && strings.HasPrefix(t, "╭"):
-			box, update = []string{l}, false
+			box = []string{l}
 		case box != nil:
 			box = append(box, l)
-			update = update || strings.Contains(t, "Update Available")
 			if strings.HasPrefix(t, "╰") {
-				if !update {
+				if !drop(StripANSI(strings.Join(box, "\n"))) {
 					keep = append(keep, box...)
 				}
 				box = nil
