@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/warm"
@@ -119,32 +120,79 @@ func TestCreateArgs(t *testing.T) {
 	}
 }
 
-// A snapshot that fails to start is noted and the job's sandbox comes from the pin.
+// A snapshot that fails where the pin starts is removed, its clone refs dropped, and the job runs from the pin; the
+// job's error.log, read to classify the job, never carries crew's own notes. When the pin fails too, the refusal names
+// both and the snapshot stays.
 func TestSpawnSnapshotFallback(t *testing.T) {
-	w := newWorld(t)
-	log := recordingSbx(t, w, "["+pinEntry+entry(warm.Current(runspec.DefaultTemplate, "sha256:img1", w.repo)+"1")+"]")
-	os.WriteFile(filepath.Join(w.home, "bin", "sbx"), []byte(`#!/bin/sh
+	for _, pinFails := range []bool{false, true} {
+		w := newWorld(t)
+		snap := warm.Repo("p") + ":" + warm.Current(runspec.DefaultTemplate, "sha256:img1", w.repo) + "1"
+		log := recordingSbx(t, w, "["+pinEntry+entry(snap[len(warm.Repo("p"))+1:])+"]")
+		t.Setenv("REPO", w.repo)
+		if pinFails {
+			t.Setenv("FAKE_PINFAIL", "1")
+		}
+		os.WriteFile(filepath.Join(w.home, "bin", "sbx"), []byte(`#!/bin/sh
 echo "$*" >> "$SBX_LOG"
 case "$*" in
   "template ls --all --json") cat "$SBX_TEMPLATES" ;;
   "ls --json") echo "[]" ;;
-  "create "*"-t crew-p-"*) echo "error: snapshot broken"; exit 1 ;;
+  "create "*"-t crew-p-"*) git -C "$REPO" update-ref "refs/sandboxes/$3/main" HEAD; echo "error: snapshot broken"; exit 1 ;;
+  "create "*) [ -n "$FAKE_PINFAIL" ] && { echo "error: pin broken"; exit 1; } ;;
   "secret set-custom "*) echo "Generated placeholder: ph" ;;
 esac
 exit 0
 `), 0o755)
-	j, err := Spawn(SpawnOptions{Project: "p", Task: w.task, N: "001", Root: w.home, Self: "/usr/bin/true", Stderr: io.Discard})
-	if err != nil {
+		var stderr strings.Builder
+		j, err := Spawn(SpawnOptions{Project: "p", Task: w.task, N: "001", Root: w.home, Self: "/usr/bin/true", Stderr: &stderr})
+		b, _ := os.ReadFile(log)
+		calls := string(b)
+		refs, _ := exec.Command("git", "-C", w.repo, "for-each-ref", "refs/sandboxes/").Output()
+		if strings.Count(calls, "\ncreate ") != 2 || len(refs) != 0 {
+			t.Errorf("pin fails %v: refs %q, calls:\n%s", pinFails, refs, calls)
+		}
+		if pinFails {
+			var r *Refused
+			if !errors.As(err, &r) || !strings.Contains(r.Msg, "from warm snapshot "+snap+" (error: snapshot broken) and from the pin") || strings.Contains(calls, "template rm") {
+				t.Errorf("both fail: %v\n%s", err, calls)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		el, _ := os.ReadFile(filepath.Join(j.Dir, "error.log"))
+		if !strings.Contains(calls, "create --name "+j.Sandbox+" -t "+runspec.DefaultTemplate+" ") || !strings.Contains(calls, "\ntemplate rm --force "+snap+"\n") ||
+			strings.Contains(string(el), "snapshot") || !strings.Contains(stderr.String(), "warm snapshot "+snap+" did not start (error: snapshot broken) and is removed") {
+			t.Errorf("calls:\n%s\nerror.log: %q\nstderr: %q", calls, el, stderr.String())
+		}
+	}
+}
+
+// A job that starts from a snapshot tells its monitor, which names it in the footer.
+func TestSpawnFromSnapshot(t *testing.T) {
+	w := newWorld(t)
+	snap := warm.Repo("p") + ":" + warm.Current(runspec.DefaultTemplate, "sha256:img1", w.repo) + "1"
+	recordingSbx(t, w, "["+pinEntry+entry(snap[len(warm.Repo("p"))+1:])+"]")
+	b, _ := os.ReadFile(filepath.Join(w.home, "bin", "sbx"))
+	os.WriteFile(filepath.Join(w.home, "bin", "sbx"), []byte(strings.Replace(string(b), "esac", `  "secret set-custom "*) echo "Generated placeholder: ph" ;;
+esac`, 1)), 0o755)
+	got := filepath.Join(w.home, "snapshot")
+	self := filepath.Join(w.home, "monitor")
+	os.WriteFile(self, []byte("#!/bin/sh\necho \"$AGENT_SNAPSHOT\" > "+got+".tmp && mv "+got+".tmp "+got+"\n"), 0o755)
+	if _, err := Spawn(SpawnOptions{Project: "p", Task: w.task, N: "001", Root: w.home, Self: self, Stderr: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(log)
-	el, _ := os.ReadFile(filepath.Join(j.Dir, "error.log"))
-	if strings.Count(string(b), "\ncreate ") != 2 || !strings.Contains(string(b), "create --name "+j.Sandbox+" -t "+runspec.DefaultTemplate+" ") {
-		t.Errorf("calls:\n%s", b)
+	for i := 0; i < 50; i++ {
+		if b, err := os.ReadFile(got); err == nil {
+			if strings.TrimSpace(string(b)) != snap {
+				t.Errorf("AGENT_SNAPSHOT %q, want %q", b, snap)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	if !strings.Contains(string(el), "sandbox from warm snapshot crew-p-") || !strings.Contains(string(el), "warm snapshot failed, sandbox from the pin: error: snapshot broken") {
-		t.Errorf("error.log:\n%s", el)
-	}
+	t.Fatal("the monitor never started")
 }
 
 // crew warm holds the project lock, never runs beside a job, and names a sandbox it could not remove.

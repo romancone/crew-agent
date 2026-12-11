@@ -98,3 +98,9 @@ func tail(out string) string {
 	}
 	return strings.Join(ls, "\n")
 }
+
+// lastLine is the last line of a command's output, without colour.
+func lastLine(out string) string {
+	ls := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	return strings.TrimSpace(sbx.StripANSI(ls[len(ls)-1]))
+}

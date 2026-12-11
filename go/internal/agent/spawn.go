@@ -289,14 +289,21 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		return nil, &Refused{SandboxSetup, m}
 	}
 	host, port := agentenv.Host(url), agentenv.Port(url)
-	args, snap := createArgs(e.p.Name, s, sb)
-	if snap != "" {
-		job.AppendLog(dir, "sandbox from warm snapshot "+snap)
+	create := func(args []string) (string, error) {
+		return sbx.Combined(append(append(args, "--clone", "claude"), mounts...)...)
 	}
-	if setup, err = sbx.Combined(append(append(args, "--clone", "claude"), mounts...)...); err != nil && snap != "" {
-		job.AppendLog(dir, "warm snapshot failed, sandbox from the pin: "+tail(setup))
+	args, snap := createArgs(e.p.Name, s, sb)
+	if setup, err = create(args); err != nil && snap != "" {
+		// a snapshot that fails where the pin starts is broken: removed, so no later job pays for it
+		first := lastLine(setup)
 		sbx.Ok("rm", "--force", sb)
-		setup, err = sbx.Combined(append(append(s.CreateArgs(sb), "--clone", "claude"), mounts...)...)
+		DropSandboxRefs(repo, sb)
+		if setup, err = create(s.CreateArgs(sb)); err != nil {
+			return fail("sandbox create failed, from warm snapshot " + snap + " (" + first + ") and from the pin")
+		}
+		sbx.Ok("template", "rm", "--force", snap)
+		fmt.Fprintf(o.Stderr, "warm snapshot %s did not start (%s) and is removed — this job runs from the pin; crew warm --project %s makes a new one\n", snap, first, e.p.Name)
+		snap = ""
 	}
 	if err != nil {
 		return fail("sandbox create failed")
@@ -318,7 +325,7 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		return fail(err.Error())
 	}
 	cmd := exec.Command(o.Self, append(watchArgs, dir)...)
-	cmd.Env = append(os.Environ(), "AGENT_TOKEN_PLACEHOLDER="+ph, "AGENT_SPAWN_TS="+strconv.FormatInt(now.Unix(), 10))
+	cmd.Env = append(os.Environ(), "AGENT_TOKEN_PLACEHOLDER="+ph, "AGENT_SPAWN_TS="+strconv.FormatInt(now.Unix(), 10), "AGENT_SNAPSHOT="+snap)
 	cmd.Stdout, cmd.Stderr = log, log
 	detach(cmd)
 	if err := cmd.Start(); err != nil {

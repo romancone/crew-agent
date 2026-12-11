@@ -17,7 +17,8 @@ import (
 	"crew-agent/internal/shell"
 )
 
-// WatchOptions are crew watch's arguments; spawn sets AGENT_TOKEN_PLACEHOLDER and AGENT_SPAWN_TS in its environment.
+// WatchOptions are crew watch's arguments; spawn sets AGENT_TOKEN_PLACEHOLDER, AGENT_SPAWN_TS and AGENT_SNAPSHOT, the
+// warm snapshot the sandbox started from or "", in its environment.
 type WatchOptions struct {
 	Project string
 	Task    string
@@ -172,7 +173,11 @@ loop:
 		sv, _ := sbx.Run("version")
 		sv = strings.SplitN(sv, "\n", 2)[0]
 		ts, _ := strconv.ParseInt(spawnTS, 10, 64)
-		prov := fmt.Sprintf("crew-agent %s; image %s; %s", plugin.Version(o.Root), s.Template, sv)
+		img := s.Template
+		if snap := os.Getenv("AGENT_SNAPSHOT"); snap != "" {
+			img += ", warm snapshot " + snap
+		}
+		prov := fmt.Sprintf("crew-agent %s; image %s; %s", plugin.Version(o.Root), img, sv)
 		out = Footer(raw, start.Format("2006-01-02 15:04:05 UTC"), end.Format("2006-01-02 15:04:05 UTC"), start.Unix()-ts, end.Unix()-start.Unix(), prov)
 	}
 	os.WriteFile(filepath.Join(dir, "output.md"), []byte(out), 0o644)

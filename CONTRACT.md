@@ -17,7 +17,7 @@ One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' 
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
 
-`crew warm` makes the project's warm snapshot, `crew-<project>-<hash>:warm-<pin and image>-<go.sum files>-<time>`, on this host for this user: a sandbox from the pin, on a clone of `CODE_REPO`'s branch, with the spec's environment, kits and size, runs `crew_warmUp` without the agent and is saved under a new tag; the project's other snapshots are removed. It never ran the agent and holds no secret. It holds the project lock while it runs, so `crew spawn` refuses meanwhile, and refuses itself while a job runs. `crew spawn` starts a job's sandbox from the newest snapshot made from the current pin while the pin names the same image, and notes it in `error.log`; without one, from the pin. A `go.sum` committed since only makes the snapshot stale, and `crew doctor` says so; the pin's tag pulled again leaves it unused.
+`crew warm` makes the project's warm snapshot, `crew-<project>-<hash>:warm-<pin and image>-<go.sum files>-<time>`, on this host for this user: a sandbox from the pin, on a clone of `CODE_REPO`'s branch, with the spec's environment, kits and size, runs `crew_warmUp` without the agent and is saved under a new tag; the project's other snapshots are removed. It never ran the agent and holds no secret. It holds the project lock while it runs, so `crew spawn` refuses meanwhile, and refuses itself while a job runs. `crew spawn` starts a job's sandbox from the newest snapshot made from the current pin while the pin names the same image, and names it in `output.md`'s footer; without one, from the pin. A snapshot that fails to start where the pin starts is removed, and `crew spawn` says so on stderr. A `go.sum` committed since only makes the snapshot stale, and `crew doctor` says so; the pin's tag pulled again leaves it unused.
 
 Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `env` gives them a value; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
 
@@ -89,7 +89,7 @@ Files read:
 | File | When | Holds |
 |---|---|---|
 | `.running` | while the job runs | the host monitor's PID; mtime advances every 5 s while the agent is alive |
-| `output.md` | on completion | the agent's final response in the schema above, then a run-metrics footer: start and end in UTC, turns, tokens, exec time, plugin version, `TEMPLATE` as given, `sbx` version |
+| `output.md` | on completion | the agent's final response in the schema above, then a run-metrics footer: start and end in UTC, turns, tokens, exec time, plugin version, `TEMPLATE` as given and the warm snapshot the sandbox started from, `sbx` version |
 | `error.log` | always | the agent's stderr; on a failure the monitor appends one `classification: <kind>` line |
 | `trace.jsonl` | always | the full stream-json trace |
 | `.done` or `.failed` | at the end, exactly one | `.done`: the agent exited 0 with a non-empty `output.md`; `.failed`: anything else |
