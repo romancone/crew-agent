@@ -34,7 +34,8 @@ func GitRepo(t *testing.T, dir string) string {
 }
 
 // FakeSbx puts a stand-in sbx first on PATH: healthy, signed in, no sandboxes, no templates, version FAKE_VERSION or 0.56.0.
-// FAKE_STALE set makes it report a daemon that needs a restart; FAKE_TEMPLATES replaces the template list; FAKE_BADKIT fails kit validate.
+// FAKE_STALE set makes it report a daemon that needs a restart; FAKE_TEMPLATES replaces the template list; FAKE_BADKIT fails kit validate;
+// FAKE_UPDATE=<version> makes diagnose report that version available.
 func FakeSbx(t *testing.T, dir string) {
 	t.Helper()
 	bin := filepath.Join(dir, "fakebin")
@@ -44,7 +45,8 @@ case "$*" in
   "ls") [ -n "$FAKE_STALE" ] && echo "sbx daemon needs to restart"; echo "No sandboxes found" ;;
   "ls --json") echo "[]" ;;
   "version") echo "sbx version v${FAKE_VERSION:-0.56.0} abc" ;;
-  "diagnose") printf 'Daemon — healthy\nVirtualization — supported\nAuthentication — authenticated\n' ;;
+  "diagnose") printf 'Daemon — healthy\nVirtualization — supported\nAuthentication — authenticated\n'
+    [ -n "$FAKE_UPDATE" ] && printf '! Binary version — update available: v%s (running v0.56.0)\n' "$FAKE_UPDATE" ;;
   "template ls --json") echo "${FAKE_TEMPLATES:-[]}" ;;
   "kit validate "*) [ -n "$FAKE_BADKIT" ] && { echo "error: not a valid kit"; exit 1; } ;;
 esac

@@ -17,37 +17,53 @@ func Have() bool { return shell.Have("sbx") }
 // Run returns sbx's stdout; stderr is discarded.
 func Run(args ...string) (string, error) { return shell.Output("sbx", args...) }
 
-// Combined returns sbx's stdout and stderr together.
-func Combined(args ...string) (string, error) { return shell.Combined("sbx", args...) }
+// Combined returns sbx's stdout and stderr together, without the update banner, so an error's last line stays the error.
+func Combined(args ...string) (string, error) {
+	out, err := shell.Combined("sbx", args...)
+	return StripBanner(out), err
+}
 
 // Ok runs sbx for its exit status only.
 func Ok(args ...string) bool { return shell.Ok("sbx", args...) }
 
-// JSON is the command's --json output without the update banner sbx prints on stdout.
+// JSON is the command's --json output, without the update banner should sbx print it on stdout.
 func JSON(args ...string) ([]byte, error) {
 	out, err := Run(append(args, "--json")...)
 	if err != nil {
 		return nil, err
 	}
-	var keep []string
-	in := false
-	for _, l := range strings.Split(out, "\n") {
-		if strings.HasPrefix(l, "╭") {
-			in = true
-		}
-		if !in {
-			keep = append(keep, l)
-		}
-		if strings.HasPrefix(l, "╰") {
-			in = false
-		}
-	}
-	return []byte(strings.Join(keep, "\n")), nil
+	return []byte(StripBanner(out)), nil
 }
 
-// Stale reports an upgraded sbx whose daemon still runs the old version.
+// StripBanner drops the boxed "Update Available" notice sbx prints after its daily update check — on stderr since
+// v0.55 — and keeps every other box. crew doctor reports the update from sbx diagnose instead.
+func StripBanner(s string) string {
+	var keep, box []string
+	update := false
+	for _, l := range strings.Split(s, "\n") {
+		t := StripANSI(l)
+		switch {
+		case box == nil && strings.HasPrefix(t, "╭"):
+			box, update = []string{l}, false
+		case box != nil:
+			box = append(box, l)
+			update = update || strings.Contains(t, "Update Available")
+			if strings.HasPrefix(t, "╰") {
+				if !update {
+					keep = append(keep, box...)
+				}
+				box = nil
+			}
+		default:
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(append(keep, box...), "\n")
+}
+
+// Stale reports an upgraded sbx whose daemon still runs the old version; its output is read whole.
 func Stale() bool {
-	out, _ := Combined("ls")
+	out, _ := shell.Combined("sbx", "ls")
 	return strings.Contains(out, "needs to restart")
 }
 

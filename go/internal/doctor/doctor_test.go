@@ -83,6 +83,7 @@ func TestDoctor(t *testing.T) {
 		}), want: map[string]Status{"config.job": Warn}},
 		"sbx stale":   {setup: valid, env: []string{"FAKE_STALE=1"}, want: map[string]Status{"sbx.stale": Missing}},
 		"sbx newer":   {setup: valid, env: []string{"FAKE_VERSION=0.60.0"}, want: map[string]Status{"sbx.version": OK, "sbx.tested": Warn}},
+		"sbx update":  {setup: valid, env: []string{"FAKE_UPDATE=0.57.0"}, want: map[string]Status{"sbx.update": Warn, "sbx.daemon": OK}},
 		"sbx too old": {setup: valid, env: []string{"FAKE_VERSION=0.30.0"}, want: map[string]Status{"sbx.version": Missing}},
 		"crew linked": {setup: then(func(t *testing.T, home string) {
 			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\n# written by crew link\n", 0o755)

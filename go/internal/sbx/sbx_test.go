@@ -35,7 +35,33 @@ func TestStripANSI(t *testing.T) {
 	}
 }
 
-// JSON drops the boxed banner sbx prints around its output; Version reads the version line.
+// banner is sbx v0.55.0's update notice, as printed after its daily check.
+const banner = `
+╭──────────────────────────────────────────────────────────────────────────────────╮
+│ Docker Sandboxes Update Available                                                │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ v0.55.0  →  v0.56.0                                                              │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ Release notes  https://github.com/docker/sbx-releases/releases/tag/v0.56.0       │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ To upgrade     /opt/homebrew/bin/brew upgrade docker/tap/sbx                     │
+╰──────────────────────────────────────────────────────────────────────────────────╯
+`
+
+// StripBanner drops the update notice wherever it lands and keeps any other box, so an error stays the last line.
+func TestStripBanner(t *testing.T) {
+	other := "╭──╮\n│ some other notice │\n╰──╯"
+	in := "error: sandbox create failed: no space left" + banner + other + "\n"
+	want := "error: sandbox create failed: no space left\n" + other + "\n"
+	if got := StripBanner(in); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if got := StripBanner("[]\n"); got != "[]\n" {
+		t.Errorf("plain output changed: %q", got)
+	}
+}
+
+// JSON drops the update banner should sbx print it on stdout; Version reads the version line.
 func TestOutputParsing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in sbx is a shell script")
@@ -43,7 +69,7 @@ func TestOutputParsing(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "sbx"), []byte(`#!/bin/sh
 case "$*" in
-  "ls --json") printf '╭──╮\n│ an update is available │\n╰──╯\n[{"name":"a"}]\n' ;;
+  "ls --json") printf '╭──╮\n│ Docker Sandboxes Update Available │\n╰──╯\n[{"name":"a"}]\n' ;;
   "version") echo "sbx version v0.54.1 abc" ;;
 esac
 `), 0o755)

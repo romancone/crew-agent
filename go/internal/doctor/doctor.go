@@ -104,6 +104,8 @@ func (r *run) miss(id, f string, a ...any) {
 var (
 	intRe  = regexp.MustCompile(`^[0-9]+$`)
 	wallRe = regexp.MustCompile(`^[0-9]+[smh]$`)
+	// sbx diagnose: "Binary version — update available: v0.56.0 (running v0.55.0)"
+	updateRe = regexp.MustCompile(`update available: (v[0-9][0-9.]*) \(running (v[0-9][0-9.]*)\)`)
 )
 
 // Run prints the checks and returns their findings.
@@ -415,6 +417,9 @@ func (r *run) runtime(stale bool) {
 	check("sbx.daemon", "Daemon — healthy", "sandboxd healthy", "sandboxd not healthy — sbx daemon restart")
 	check("sbx.virt", "Virtualization — supported", "virtualization usable", "virtualization not usable for this user — see /dev/kvm above")
 	check("sbx.auth", "Authentication — authenticated", "Docker login present", "not logged in to Docker as "+user+" — run: sbx login (device code, once)")
+	if m := updateRe.FindStringSubmatch(diag); m != nil {
+		r.warn("sbx.update", "sbx %s available, running %s — upgrade, sbx daemon restart, then crew eval before the first spawn", m[1], m[2])
+	}
 	if sbx.Ok("policy", "ls") {
 		r.ok("sbx.policy", "global network policy initialised")
 	} else {
