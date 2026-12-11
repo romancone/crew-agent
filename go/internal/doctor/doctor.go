@@ -230,6 +230,9 @@ func (r *run) config(stale bool) {
 			if strings.HasPrefix(sb.Name, job.SandboxPrefix(r.Project)) && !live[sb.Name] {
 				r.warn("config.leftover", "sandbox left behind by a finished job: %s — its error.log says why; fetch and remove it by hand", sb.Name)
 			}
+			if pid, ok := strings.CutPrefix(sb.Name, warm.SandboxPrefix); ok && !osx.PIDAlive(pid) {
+				r.warn("config.leftover", "sandbox left behind by crew warm: %s — sbx rm --force %s", sb.Name, sb.Name)
+			}
 		}
 	}
 	if osx.Writable(filepath.Dir(s.SignalFile)) {

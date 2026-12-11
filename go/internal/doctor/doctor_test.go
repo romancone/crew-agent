@@ -107,6 +107,8 @@ func TestDoctor(t *testing.T) {
 			want: map[string]Status{"sbx.warm": Warn}},
 		"warm other pin": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix("old", "sha256:img1")+"0-1")},
 			want: map[string]Status{"sbx.warm": Warn}},
+		"warm sandbox left": {setup: valid, env: []string{`FAKE_SANDBOXES=[{"name":"crew-warm-99999999"}]`},
+			want: map[string]Status{"config.leftover": Warn}},
 		"warm other image": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img0")+"0-1")},
 			want: map[string]Status{"sbx.warm": Warn}},
 		"template by digest": {setup: then(func(t *testing.T, home string) {

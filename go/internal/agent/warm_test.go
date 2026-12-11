@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -142,5 +144,52 @@ exit 0
 	}
 	if !strings.Contains(string(el), "sandbox from warm snapshot crew-p-") || !strings.Contains(string(el), "warm snapshot failed, sandbox from the pin: error: snapshot broken") {
 		t.Errorf("error.log:\n%s", el)
+	}
+}
+
+// crew warm holds the project lock, never runs beside a job, and names a sandbox it could not remove.
+func TestWarmGuards(t *testing.T) {
+	w := newWorld(t)
+	recordingSbx(t, w, "["+pinEntry[:len(pinEntry)-1]+"]")
+	e, err := load("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r *Refused
+	hold := func(args string) int {
+		p := exec.Command("sh", "-c", "sleep 30; :", args)
+		p.Start()
+		t.Cleanup(func() { p.Process.Kill() })
+		return p.Process.Pid
+	}
+	lock := filepath.Join(e.spec.JobDir, ".lock")
+	os.MkdirAll(lock, 0o755)
+	os.WriteFile(filepath.Join(lock, "pid"), []byte(strconv.Itoa(hold("crew warm"))+"\n"), 0o644)
+	if _, err := Warm(WarmOptions{Project: "p", Out: io.Discard}); !errors.As(err, &r) || r.Reason != LockHeld {
+		t.Errorf("beside another warm: %v", err)
+	}
+	os.RemoveAll(lock)
+	d := filepath.Join(e.spec.JobDir, "20260101", "000000-t-run-001")
+	os.MkdirAll(d, 0o755)
+	os.WriteFile(filepath.Join(d, ".running"), []byte(strconv.Itoa(hold("crew watch"))+"\n"), 0o644)
+	if _, err := Warm(WarmOptions{Project: "p", Out: io.Discard}); !errors.As(err, &r) || r.Reason != JobRunning {
+		t.Errorf("beside a job: %v", err)
+	}
+	os.Remove(filepath.Join(d, ".running"))
+	sb := "crew-warm-" + strconv.Itoa(os.Getpid())
+	os.WriteFile(filepath.Join(w.home, "bin", "sbx"), []byte(`#!/bin/sh
+case "$*" in
+  "template ls --all --json") cat "$SBX_TEMPLATES" ;;
+  "ls --json") echo '[{"name":"`+sb+`"}]' ;;
+  "rm --force "*) exit 1 ;;
+esac
+exit 0
+`), 0o755)
+	var out strings.Builder
+	if _, err := Warm(WarmOptions{Project: "p", Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "sandbox "+sb+" not removed — sbx rm --force "+sb) {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

@@ -16,6 +16,9 @@ import (
 	"crew-agent/internal/shell"
 )
 
+// SandboxPrefix starts the name of crew warm's sandbox; the rest is its pid.
+const SandboxPrefix = "crew-warm-"
+
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
 
 func hash12(s string) string {

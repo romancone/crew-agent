@@ -113,7 +113,7 @@ func (e *env) lock() (func(), error) {
 			owner, _ = os.ReadFile(filepath.Join(l, "pid"))
 		}
 		if osx.PIDAlive(string(owner)) {
-			return nil, refuse(LockHeld, "another crew spawn (pid %s) holds %s", strings.TrimSpace(string(owner)), l)
+			return nil, refuse(LockHeld, "another crew spawn, cancel or warm (pid %s) holds %s", strings.TrimSpace(string(owner)), l)
 		}
 		os.RemoveAll(l)
 		if err := os.Mkdir(l, 0o755); err != nil {

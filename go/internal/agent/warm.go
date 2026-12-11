@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"crew-agent/internal/job"
 	"crew-agent/internal/sbx"
 	"crew-agent/internal/warm"
 )
@@ -27,18 +29,22 @@ type WarmOptions struct {
 
 // Warm makes the project's warm snapshot and returns its reference: a sandbox from the pin, on a clone of CODE_REPO's
 // branch, runs crew_warmUp without the agent and is stopped, saved under a new tag and removed; the project's other
-// snapshots go.
+// snapshots go. It holds the project lock throughout and never runs beside a job.
 func Warm(o WarmOptions) (string, error) {
 	if o.Out == nil {
 		o.Out = os.Stdout
 	}
-	e, err := load(o.Project)
+	e, unlock, err := prepare(o.Project, o.Out)
 	if err != nil {
 		return "", err
 	}
+	defer unlock()
 	s := e.spec
 	if err := checkRepo(s.CodeRepo); err != nil {
 		return "", err
+	}
+	if live := job.RunningFiles(s.JobDir); len(live) > 0 {
+		return "", refuse(JobRunning, "a job is running: %s — crew warm after it ends", filepath.Dir(live[0]))
 	}
 	if !s.SizeOK() {
 		return "", refuse(BadSize, "sandboxOptions.memory must be <n>m|g and cpus a positive integer (got %s, %s)", s.Memory, orUnset(s.CPUs))
@@ -46,9 +52,11 @@ func Warm(o WarmOptions) (string, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t0 := time.Now()
-	sb := "crew-warm-" + strconv.Itoa(os.Getpid())
+	sb := warm.SandboxPrefix + strconv.Itoa(os.Getpid())
 	defer func() {
-		sbx.Ok("rm", "--force", sb)
+		if !sbx.Ok("rm", "--force", sb) && sbx.Exists(sb) {
+			fmt.Fprintf(o.Out, "warm: sandbox %s not removed — sbx rm --force %s\n", sb, sb)
+		}
 		DropSandboxRefs(s.CodeRepo, sb)
 	}()
 	repo := warm.Repo(e.p.Name)
