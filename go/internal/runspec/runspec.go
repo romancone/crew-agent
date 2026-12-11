@@ -19,9 +19,10 @@ import (
 // DefaultTemplate is the sandbox image when the runspec pins none.
 const DefaultTemplate = "docker.io/docker/sandbox-templates:claude-code"
 
-// DefaultWarmUp is crew warm's command when crew_warmUp sets none: Go's module, build, vet and test caches, then the
-// linters' own; a linter's findings do not fail it.
-const DefaultWarmUp = `go mod download && go build ./... && go vet ./... && go test -run '^$' ./... && { golangci-lint run ./... >/dev/null 2>&1; staticcheck ./... >/dev/null 2>&1; true; }`
+// DefaultWarmUp is crew warm's command when crew_warmUp sets none: Go's module and build caches, the tests compiled
+// and never run — -exec true, so no TestMain or init starts anything — then vet's and the linters' caches, whose
+// findings do not fail it.
+const DefaultWarmUp = `go mod download && go build ./... && go test -vet=off -exec true ./... && { go vet ./... >/dev/null 2>&1; golangci-lint run ./... >/dev/null 2>&1; staticcheck ./... >/dev/null 2>&1; true; }`
 
 // SecretKind names the one source of the model token.
 type SecretKind int
