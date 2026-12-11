@@ -10,5 +10,6 @@ capabilities:
       runtime:
         allow:
           - vuln.go.dev
-        # deny:
-        #   - <host>
+        # deny:                      # on an endpoint other than Anthropic's, close Anthropic's own hosts
+        #   - api.anthropic.com
+        #   - statsig.anthropic.com
