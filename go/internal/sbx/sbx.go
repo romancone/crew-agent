@@ -142,18 +142,28 @@ func VersionLE(a, b string) bool {
 type Template struct {
 	ID         string `json:"id"`
 	Repository string `json:"repository"`
+	Tag        string `json:"tag"`
+}
+
+// Templates is sbx template ls --all: the tagged images and the untagged ones, such as a recipe pulled by digest.
+func Templates() ([]Template, error) {
+	b, err := JSON("template", "ls", "--all")
+	if err != nil {
+		return nil, err
+	}
+	var ts []Template
+	if err := json.Unmarshal(b, &ts); err != nil {
+		return nil, err
+	}
+	return ts, nil
 }
 
 // TemplatePresent reports whether the image is pulled: by digest when the reference pins one, else by repository.
 // A digest pull is listed under a rewritten repository; its id is the digest — its first 12 hex before sbx 0.54.1, the full sha256:… since.
 // It is untagged, so only --all lists it once no kit-assembled tag shares its id.
 func TemplatePresent(ref string) bool {
-	b, err := JSON("template", "ls", "--all")
+	ts, err := Templates()
 	if err != nil {
-		return false
-	}
-	var ts []Template
-	if json.Unmarshal(b, &ts) != nil {
 		return false
 	}
 	repo := ref

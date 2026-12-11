@@ -64,6 +64,12 @@ crew doctor --probe
 crew eval sandbox-report
 ```
 
+**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale.
+
+```bash
+crew warm
+```
+
 With one project under `~/.crew/`, `--project` is optional everywhere.
 
 ## The agent's spec

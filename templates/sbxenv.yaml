@@ -59,3 +59,6 @@ args:
   # crew_systemPrompt:
   #   description: the agent's system prompt, a host file in a directory of its own, outside the code repository; unset, the plugin's own
   #   default: <absolute path to the prompt>
+  # crew_warmUp:
+  #   description: crew warm's command in the repository, in bash; unset, Go's module, build, vet, test and lint caches
+  #   default: go mod download && go build ./...

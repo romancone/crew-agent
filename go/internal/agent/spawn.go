@@ -21,6 +21,7 @@ import (
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
 	"crew-agent/internal/shell"
+	"crew-agent/internal/warm"
 )
 
 // Reason names why a spawn, cancel or watch was refused; tests check it, never the message.
@@ -208,14 +209,8 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		}
 	}
 	repo := s.CodeRepo
-	if repo == "" || !shell.Ok("git", "-C", repo, "rev-parse", "--is-inside-work-tree") {
-		return nil, refuse(RepoNotGit, "CODE_REPO is not a git checkout: %s", orUnset(repo))
-	}
-	if fi, err := os.Stat(filepath.Join(repo, ".git")); err == nil && !fi.IsDir() {
-		return nil, refuse(LinkedWorktree, "CODE_REPO is a linked worktree — sbx --clone needs the main working tree")
-	}
-	if b, _ := shell.Git(repo, "branch", "--show-current"); b == "" {
-		return nil, refuse(Detached, "CODE_REPO is on a detached HEAD — check out the target branch")
+	if err := checkRepo(repo); err != nil {
+		return nil, err
 	}
 	gname, _ := shell.Git(repo, "config", "user.name")
 	gmail, _ := shell.Git(repo, "config", "user.email")
@@ -294,8 +289,16 @@ func Spawn(o SpawnOptions) (*Job, error) {
 		return nil, &Refused{SandboxSetup, m}
 	}
 	host, port := agentenv.Host(url), agentenv.Port(url)
-	create := append(append(s.CreateArgs(sb), "--clone", "claude"), mounts...)
-	if setup, err = sbx.Combined(create...); err != nil {
+	args, snap := createArgs(e.p.Name, s, sb)
+	if snap != "" {
+		job.AppendLog(dir, "sandbox from warm snapshot "+snap)
+	}
+	if setup, err = sbx.Combined(append(append(args, "--clone", "claude"), mounts...)...); err != nil && snap != "" {
+		job.AppendLog(dir, "warm snapshot failed, sandbox from the pin: "+tail(setup))
+		sbx.Ok("rm", "--force", sb)
+		setup, err = sbx.Combined(append(append(s.CreateArgs(sb), "--clone", "claude"), mounts...)...)
+	}
+	if err != nil {
 		return fail("sandbox create failed")
 	}
 	if setup, err = sbx.Combined("policy", "allow", "network", "--sandbox", sb, host+":"+port); err != nil {
@@ -329,6 +332,32 @@ func Spawn(o SpawnOptions) (*Job, error) {
 	}
 	cmd.Process.Release()
 	return &Job{dir, sb}, nil
+}
+
+// checkRepo refuses a CODE_REPO that sbx --clone cannot take: not a git checkout, a linked worktree, a detached HEAD.
+func checkRepo(repo string) error {
+	if repo == "" || !shell.Ok("git", "-C", repo, "rev-parse", "--is-inside-work-tree") {
+		return refuse(RepoNotGit, "CODE_REPO is not a git checkout: %s", orUnset(repo))
+	}
+	if fi, err := os.Stat(filepath.Join(repo, ".git")); err == nil && !fi.IsDir() {
+		return refuse(LinkedWorktree, "CODE_REPO is a linked worktree — sbx --clone needs the main working tree")
+	}
+	if b, _ := shell.Git(repo, "branch", "--show-current"); b == "" {
+		return refuse(Detached, "CODE_REPO is on a detached HEAD — check out the target branch")
+	}
+	return nil
+}
+
+// createArgs are sbx create's flags for the job's sandbox: from the project's warm snapshot when one was made from
+// the pin, which it also returns, else from the pin.
+func createArgs(project string, s *runspec.Spec, sb string) ([]string, string) {
+	ref, _ := warm.Find(project, s.Template, s.CodeRepo)
+	if ref == "" {
+		return s.CreateArgs(sb), ""
+	}
+	w := *s
+	w.Template = ref
+	return append(w.CreateArgs(sb), "--pull", "never"), ref
 }
 
 // Cancel stops a running job through its monitor and waits ≤ 180 s for its marker.

@@ -36,7 +36,8 @@ var shippedEnv = map[string]string{"ANTHROPIC_BASE_URL": "https://api.example.te
 // An accepted runspec loads into the fields spawn and doctor use, crew's defaults filled in.
 func TestLoad(t *testing.T) {
 	defaults := Spec{CodeRepo: "/w/code", Template: DefaultTemplate, Memory: "2g", MaxTurns: "300", MaxWall: "6h", MaxIdle: "30m",
-		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}, Env: shippedEnv}
+		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}, Env: shippedEnv,
+		WarmUp: DefaultWarmUp}
 	cases := map[string]struct {
 		data func(t *testing.T) []byte
 		edit func(s *Spec)
@@ -62,6 +63,9 @@ func TestLoad(t *testing.T) {
 		"own prompt": {func(t *testing.T) []byte {
 			return shipped(t, "# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
 		}, func(s *Spec) { s.SystemPrompt = "/x/prompt.md" }},
+		"own warm-up": {func(t *testing.T) []byte {
+			return shipped(t, "# crew_warmUp:", "crew_warmUp:", "#   description: crew warm's", "  description: crew warm's", "#   default: go mod download && go build ./...", "  default: make deps")
+		}, func(s *Spec) { s.WarmUp = "make deps" }},
 		"flow style": {func(t *testing.T) []byte {
 			return []byte("workspace: {path: /w/code, clone: true}\nsandboxOptions: {memory: 3g}\nsecrets:\n  anthropic: {command: \"cat /h/s\"}\n")
 		}, func(s *Spec) { s.Memory, s.Secret.File, s.Env = "3g", "/h/s", map[string]string{} }},

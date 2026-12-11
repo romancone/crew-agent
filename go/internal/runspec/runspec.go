@@ -19,6 +19,10 @@ import (
 // DefaultTemplate is the sandbox image when the runspec pins none.
 const DefaultTemplate = "docker.io/docker/sandbox-templates:claude-code"
 
+// DefaultWarmUp is crew warm's command when crew_warmUp sets none: Go's module, build, vet and test caches, then the
+// linters' own; a linter's findings do not fail it.
+const DefaultWarmUp = `go mod download && go build ./... && go vet ./... && go test -run '^$' ./... && { golangci-lint run ./... >/dev/null 2>&1; staticcheck ./... >/dev/null 2>&1; true; }`
+
 // SecretKind names the one source of the model token.
 type SecretKind int
 
@@ -56,6 +60,8 @@ type Spec struct {
 	Env map[string]string
 	// Kits are the kits: entries, sbx's own key; an explicit relative path is resolved against the spec's directory.
 	Kits []string
+	// WarmUp is the command crew warm runs in the repository, in bash.
+	WarmUp string
 	// Flat holds every scalar as <dotted.key> → value, for doctor's placeholder checks.
 	Flat map[string]string
 }
@@ -139,6 +145,8 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 			s.SignalFile = v
 		case k == "args.crew_systemPrompt.default":
 			s.SystemPrompt = v
+		case k == "args.crew_warmUp.default":
+			s.WarmUp = v
 		case isSecretKey(k, "value"):
 			return nil, refuse(LiteralToken, "%s: %s — no literal token in the runspec; use command: cat '<secret file>'", name, k)
 		case isSecretKey(k, "ref"):
@@ -170,6 +178,7 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	def(&s.MaxIdle, "30m")
 	def(&s.Template, DefaultTemplate)
 	def(&s.Memory, "2g")
+	def(&s.WarmUp, DefaultWarmUp)
 	return s, nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"crew-agent/internal/runspec"
 	"crew-agent/internal/sbx"
 	"crew-agent/internal/shell"
+	"crew-agent/internal/warm"
 )
 
 const (
@@ -430,6 +431,23 @@ func (r *run) runtime(stale bool) {
 		r.ok("sbx.template", "template %s present", tpl)
 	} else {
 		r.warn("sbx.template", "template %s not pulled yet — pulled on first create (~1 GB)", tpl)
+	}
+	r.warm()
+}
+
+// warm reports the project's warm snapshot, if it has one: what crew spawn starts from and whether crew warm should refresh it.
+func (r *run) warm() {
+	if r.spec == nil {
+		return
+	}
+	ref, current := warm.Find(r.p.Name, r.spec.Template, r.spec.CodeRepo)
+	switch {
+	case current:
+		r.ok("sbx.warm", "warm snapshot %s — crew spawn starts from it", ref)
+	case ref != "":
+		r.warn("sbx.warm", "warm snapshot %s predates go.sum — crew spawn still starts from it; crew warm --project %s refreshes it", ref, r.p.Name)
+	case len(warm.Tags(r.p.Name)) > 0:
+		r.warn("sbx.warm", "warm snapshot made from another template, unused — crew warm --project %s", r.p.Name)
 	}
 }
 
