@@ -14,8 +14,8 @@ sandboxOptions:
   # cpus: 4
   # template: docker.io/docker/sandbox-templates:claude-code
 
-# the project's network on top of the global sbx policy: network/network.yaml beside this file, a copy of the plugin's
-# templates/network.yaml, alone in its directory — sbx takes a kit's directory whole
+# the project's network on top of the global sbx policy: a directory of its own beside this file, such as ./network,
+# holding only a copy of the plugin's templates/network.yaml — sbx takes a kit's directory whole
 # kits:
 #   - ./network
 

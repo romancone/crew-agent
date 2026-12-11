@@ -4,7 +4,7 @@ A Claude Code plugin that runs a coding agent in a Docker Sandbox microVM. The a
 
 ## Why
 
-- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint, and a project's own `network.yaml` when its spec lists it.
+- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint, and a project's own network kit when its spec lists one.
 - **Isolation** — each job is a microVM on a private clone: full autonomy, no prompts, for short tasks or long ones where mistakes are cheap. Only its commits reach your branch.
 - **Distribution** — the agent's tools come from a prebuilt image; pin it by digest in the spec and every host runs the same.
 - **Nothing lost** — whatever the agent left uncommitted is committed before the sandbox goes.
@@ -115,6 +115,35 @@ args:                                     # crew's own limits
 
 To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
 
+### The project's network
+
+The global network policy is `sbx`'s own, kept per host user in `sbx`'s state, not in a file: `sbx policy init balanced` sets it, `sbx policy ls` shows it, `sbx policy allow network …` and `sbx policy deny network …` change it, and every sandbox of that user gets it. crew adds one rule to each job's sandbox: the endpoint's host and port.
+
+A project opens or closes hosts on top of it with a kit: a directory of its own beside the spec, any name, such as `network/`, holding only a copy of the plugin's `templates/network.yaml`, any file name. List the directory under `kits`; a relative path resolves against the spec's directory.
+
+```yaml
+kits:
+  - ./network                             # ~/.crew/myapp/network/
+```
+
+```yaml
+# syntax=docker/sandbox-kit:3
+# ~/.crew/myapp/network/network.yaml
+schemaVersion: "3"
+kind: mixin
+displayName: project network
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:                            # opens a host the global policy denies
+          - vuln.go.dev
+        deny:                             # closes a host it allows; wins over every allow
+          - api.anthropic.com
+```
+
+Every host the kit does not name follows the global policy. `sbx` takes a kit's directory whole, so crew refuses a kit that holds the project's directory or the secret file, `- .` among them. `crew doctor` validates each kit.
+
 ## 3. Run a task
 
 **3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.
@@ -155,4 +184,4 @@ rm -rf ~/.crew/myapp
 
 - [CONTRACT.md](CONTRACT.md) — configuration, a job's input and output, guarantees.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — how a job runs, `crew setup` in detail, versions, and how to change the plugin.
-- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"` — or for one project in its `network.yaml` — and check with `crew eval go-build-env`.
+- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"` — or for one project in its network kit — and check with `crew eval go-build-env`.
