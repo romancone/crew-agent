@@ -175,6 +175,11 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 	if sources > 1 {
 		return nil, refuse(TwoSecrets, "%s: %d secret sources — exactly one", name, sources)
 	}
+	for _, k := range s.Kits {
+		if filepath.IsAbs(k) && (within(home, k) || s.Secret.File != "" && within(s.Secret.File, k)) {
+			return nil, refuse(BadKit, "%s: kit %s holds the project's directory or the secret file — sbx takes a kit's directory whole; network.yaml goes in a directory of its own, ./network", name, k)
+		}
+	}
 	def(&s.JobDir, filepath.Join(home, "jobs"))
 	def(&s.SignalFile, filepath.Join(home, "signal"))
 	def(&s.MaxTurns, "300")
@@ -202,6 +207,20 @@ func KitRef(dir, k string) string {
 		return filepath.Join(dir, k)
 	}
 	return k
+}
+
+// within reports whether path is dir or under it, as written or with symlinks resolved.
+func within(path, dir string) bool {
+	in := func(p, d string) bool {
+		p, d = filepath.Clean(p), filepath.Clean(d)
+		return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, "/")+"/")
+	}
+	if in(path, dir) {
+		return true
+	}
+	rp, err1 := filepath.EvalSymlinks(path)
+	rd, err2 := filepath.EvalSymlinks(dir)
+	return err1 == nil && err2 == nil && in(rp, rd)
 }
 
 // kitsOf is the kits sequence, an entry that is not a scalar ""; false when kits is there and neither a list nor empty.

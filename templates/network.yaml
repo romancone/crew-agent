@@ -1,5 +1,6 @@
 # syntax=docker/sandbox-kit:3
-# ~/.crew/<project>/network.yaml — the project's network on top of the global sbx policy; on when sbxenv.yaml lists . under kits.
+# ~/.crew/<project>/network/network.yaml, alone in its directory — the project's network on top of the global sbx policy;
+# on when sbxenv.yaml lists ./network under kits.
 # allow opens a host the global policy denies; deny closes one it allows and wins over every allow; the rest stays global.
 schemaVersion: "3"
 kind: mixin

@@ -153,7 +153,7 @@ func TestEmpty(t *testing.T) {
 func TestRetarget(t *testing.T) {
 	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g",
 		"# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md",
-		"# kits:\n#   - .", "kits:\n  - .")
+		"# kits:\n#   - ./network", "kits:\n  - ./network")
 	out, err := Retarget(in, "/h/.crew/p/eval/code", "/h/.crew/p")
 	if err != nil {
 		t.Fatal(err)
@@ -168,19 +168,19 @@ func TestRetarget(t *testing.T) {
 	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" || !reflect.DeepEqual(s.Env, shippedEnv) {
 		t.Errorf("lost settings: %+v", s)
 	}
-	if !reflect.DeepEqual(s.Kits, []string{"/h/.crew/p"}) {
-		t.Errorf("kits %v, want the project's directory", s.Kits)
+	if !reflect.DeepEqual(s.Kits, []string{"/h/.crew/p/network"}) {
+		t.Errorf("kits %v, want the project's network directory", s.Kits)
 	}
 }
 
 // Kits resolve as sbx env resolves them and become sbx create flags after the size; a kit with args is refused.
 func TestKits(t *testing.T) {
-	in := shipped(t, "# kits:\n#   - .", "kits:\n  - .\n  - ./net\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip\n  - org/kit:release.zip")
+	in := shipped(t, "# kits:\n#   - ./network", "kits:\n  - ./network\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip\n  - org/kit:release.zip")
 	s, err := Parse("x", in, "/h/.crew/p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/h/.crew/p", "/h/.crew/p/net", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip", "org/kit:release.zip"}
+	want := []string{"/h/.crew/p/network", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip", "org/kit:release.zip"}
 	if !reflect.DeepEqual(s.Kits, want) {
 		t.Errorf("kits %v, want %v", s.Kits, want)
 	}
@@ -190,17 +190,28 @@ func TestKits(t *testing.T) {
 	if none, _ := Parse("x", shipped(t), "/h/.crew/p"); len(none.Kits) != 0 || len(none.CreateArgs("sb")) != 7 {
 		t.Errorf("a spec without kits passes %v", none.CreateArgs("sb"))
 	}
-	_, err = Parse("x", shipped(t, "# kits:\n#   - .", "kits:\n  - source: ./tool\n    args:\n      v: \"1\""), "/h/.crew/p")
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - source: ./tool\n    args:\n      v: \"1\""), "/h/.crew/p")
 	var e *Error
 	if !errors.As(err, &e) || e.Reason != BadKit {
 		t.Errorf("a kit with args: %v", err)
 	}
-	_, err = Parse("x", shipped(t, "# kits:\n#   - .", "kits: ."), "/h/.crew/p")
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits: ."), "/h/.crew/p")
 	if !errors.As(err, &e) || e.Reason != BadKit {
 		t.Errorf("kits not a list: %v", err)
 	}
-	if empty, err := Parse("x", shipped(t, "# kits:\n#   - .", "kits:"), "/h/.crew/p"); err != nil || len(empty.Kits) != 0 {
+	if empty, err := Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:"), "/h/.crew/p"); err != nil || len(empty.Kits) != 0 {
 		t.Errorf("empty kits: %v %v", empty, err)
+	}
+	// sbx takes a kit's directory whole: never the project's directory, never one holding the secret file
+	for _, k := range []string{".", "..", "/h"} {
+		_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - "+k), "/h/.crew/p")
+		if !errors.As(err, &e) || e.Reason != BadKit {
+			t.Errorf("kit %s: %v", k, err)
+		}
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - /s", "/h/.crew/p/secret", "/s/secret"), "/h/.crew/p")
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("a kit holding the secret: %v", err)
 	}
 }
 

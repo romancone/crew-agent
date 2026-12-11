@@ -14,9 +14,10 @@ sandboxOptions:
   # cpus: 4
   # template: docker.io/docker/sandbox-templates:claude-code
 
-# the project's network on top of the global sbx policy: network.yaml beside this file, a copy of the plugin's templates/network.yaml
+# the project's network on top of the global sbx policy: network/network.yaml beside this file, a copy of the plugin's
+# templates/network.yaml, alone in its directory — sbx takes a kit's directory whole
 # kits:
-#   - .
+#   - ./network
 
 # exactly one source for the model token; the credential proxy resolves it on the host
 secrets:

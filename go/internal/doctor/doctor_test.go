@@ -165,11 +165,11 @@ func ownPrompt(t *testing.T, home, path string) {
 	write(t, f, string(b)+"  crew_systemPrompt:\n    default: "+path+"\n", 0o600)
 }
 
-// addKits makes the project's directory its kit.
+// addKits makes the project's network directory its kit.
 func addKits(t *testing.T, home string) {
 	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
 	b, _ := os.ReadFile(f)
-	write(t, f, string(b)+"kits:\n  - .\n", 0o600)
+	write(t, f, string(b)+"kits:\n  - ./network\n", 0o600)
 }
 
 // snap is a template list holding one warm snapshot of project p.
