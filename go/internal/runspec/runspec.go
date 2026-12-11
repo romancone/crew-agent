@@ -116,7 +116,11 @@ func Parse(name string, data []byte, home string) (*Spec, error) {
 		return nil, refuse(BadYAML, "%s: %v", name, err)
 	}
 	s := &Spec{Flat: flat, Env: envOf(data)}
-	for _, k := range kitsOf(data) {
+	kits, ok := kitsOf(data)
+	if !ok {
+		return nil, refuse(BadKit, "%s: kits is a list, one reference per entry", name)
+	}
+	for _, k := range kits {
 		if k == "" {
 			return nil, refuse(BadKit, "%s: kits takes one reference per entry, a string — a kit with args is not supported", name)
 		}
@@ -191,24 +195,27 @@ func (s *Spec) CreateArgs(name string) []string {
 	return a
 }
 
-// KitRef resolves an explicit relative kit path — ., .., ./…, ../… or a relative ….zip — against dir, as sbx env does;
-// anything else, an absolute path or a registry reference, is kept.
+// KitRef resolves an explicit relative kit path — ., .., ./…, ../… or a relative ….zip without a ':' — against dir,
+// as sbx env does; anything else, an absolute path or a registry or git reference such as org/kit:release.zip, is kept.
 func KitRef(dir, k string) string {
-	if k == "." || k == ".." || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") || (strings.HasSuffix(k, ".zip") && !filepath.IsAbs(k)) {
+	if k == "." || k == ".." || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") || (strings.HasSuffix(k, ".zip") && !filepath.IsAbs(k) && !strings.Contains(k, ":")) {
 		return filepath.Join(dir, k)
 	}
 	return k
 }
 
-// kitsOf is the kits sequence; an entry that is not a scalar is "".
-func kitsOf(data []byte) []string {
+// kitsOf is the kits sequence, an entry that is not a scalar ""; false when kits is there and neither a list nor empty.
+func kitsOf(data []byte) ([]string, bool) {
 	var doc yaml.Node
 	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil
+		return nil, true
 	}
 	ks := child(doc.Content[0], "kits")
-	if ks == nil || ks.Kind != yaml.SequenceNode {
-		return nil
+	if ks == nil || ks.Kind == yaml.ScalarNode && ks.Tag == "!!null" {
+		return nil, true
+	}
+	if ks.Kind != yaml.SequenceNode {
+		return nil, false
 	}
 	var out []string
 	for _, k := range ks.Content {
@@ -218,7 +225,7 @@ func kitsOf(data []byte) []string {
 			out = append(out, "")
 		}
 	}
-	return out
+	return out, true
 }
 
 // SizeOK reports whether the VM size is one sbx create takes.

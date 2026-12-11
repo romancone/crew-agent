@@ -175,12 +175,12 @@ func TestRetarget(t *testing.T) {
 
 // Kits resolve as sbx env resolves them and become sbx create flags after the size; a kit with args is refused.
 func TestKits(t *testing.T) {
-	in := shipped(t, "# kits:\n#   - .", "kits:\n  - .\n  - ./net\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip")
+	in := shipped(t, "# kits:\n#   - .", "kits:\n  - .\n  - ./net\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip\n  - org/kit:release.zip")
 	s, err := Parse("x", in, "/h/.crew/p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/h/.crew/p", "/h/.crew/p/net", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip"}
+	want := []string{"/h/.crew/p", "/h/.crew/p/net", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip", "org/kit:release.zip"}
 	if !reflect.DeepEqual(s.Kits, want) {
 		t.Errorf("kits %v, want %v", s.Kits, want)
 	}
@@ -194,6 +194,13 @@ func TestKits(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || e.Reason != BadKit {
 		t.Errorf("a kit with args: %v", err)
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - .", "kits: ."), "/h/.crew/p")
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("kits not a list: %v", err)
+	}
+	if empty, err := Parse("x", shipped(t, "# kits:\n#   - .", "kits:"), "/h/.crew/p"); err != nil || len(empty.Kits) != 0 {
+		t.Errorf("empty kits: %v %v", empty, err)
 	}
 }
 
