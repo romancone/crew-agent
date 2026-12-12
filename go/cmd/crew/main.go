@@ -1,4 +1,4 @@
-// crew — the crew-agent plugin's one binary: link, setup, secret, doctor, eval, spawn, cancel, watch.
+// crew — the crew-agent plugin's one binary: link, setup, secret, doctor, eval, warm, spawn, cancel, watch.
 package main
 
 import (
@@ -19,6 +19,7 @@ const usage = `Usage: crew link [<dir>]                                put crew 
        crew secret [--project <name>] [--token-stdin]   replace the agent's token in the project's secret file
        crew doctor [--project <name>] [--probe]
        crew eval [--project <name>] <example>     one example from tests/evals/ as a real job, scored in a fresh sandbox
+       crew warm [--project <name>]               fill a snapshot's caches on the repository's branch; crew spawn starts from it
        crew spawn [--project <name>] --task <file> [--read <dir>]... <N>
        crew cancel [--project <name>] <job-dir>
 The token is never an argument: --token-stdin reads it from stdin, otherwise setup and secret ask for it at a hidden prompt.`
@@ -171,6 +172,12 @@ func main() {
 			dir = f.rest[len(f.rest)-1]
 		}
 		exitOn(agent.Watch(agent.WatchOptions{Project: f.project, Task: f.task, Reads: f.reads, Prompt: f.prompt, Dir: dir, Root: root()}))
+	case "warm":
+		if len(f.rest) != 0 {
+			die(2, "%s", usage)
+		}
+		_, err := agent.Warm(agent.WarmOptions{Project: f.project})
+		exitOn(err)
 	case "eval":
 		names := f.rest
 		self, _ := os.Executable()

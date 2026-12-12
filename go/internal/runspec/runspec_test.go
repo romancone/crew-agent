@@ -36,7 +36,8 @@ var shippedEnv = map[string]string{"ANTHROPIC_BASE_URL": "https://api.example.te
 // An accepted runspec loads into the fields spawn and doctor use, crew's defaults filled in.
 func TestLoad(t *testing.T) {
 	defaults := Spec{CodeRepo: "/w/code", Template: DefaultTemplate, Memory: "2g", MaxTurns: "300", MaxWall: "6h", MaxIdle: "30m",
-		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}, Env: shippedEnv}
+		JobDir: "/h/.crew/p/jobs", SignalFile: "/h/.crew/p/signal", Secret: Secret{Kind: SecretFile, File: "/h/.crew/p/secret"}, Env: shippedEnv,
+		WarmUp: DefaultWarmUp}
 	cases := map[string]struct {
 		data func(t *testing.T) []byte
 		edit func(s *Spec)
@@ -62,6 +63,9 @@ func TestLoad(t *testing.T) {
 		"own prompt": {func(t *testing.T) []byte {
 			return shipped(t, "# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md")
 		}, func(s *Spec) { s.SystemPrompt = "/x/prompt.md" }},
+		"own warm-up": {func(t *testing.T) []byte {
+			return shipped(t, "# crew_warmUp:", "crew_warmUp:", "#   description: crew warm's", "  description: crew warm's", "#   default: go mod download && go build ./...", "  default: make deps")
+		}, func(s *Spec) { s.WarmUp = "make deps" }},
 		"flow style": {func(t *testing.T) []byte {
 			return []byte("workspace: {path: /w/code, clone: true}\nsandboxOptions: {memory: 3g}\nsecrets:\n  anthropic: {command: \"cat /h/s\"}\n")
 		}, func(s *Spec) { s.Memory, s.Secret.File, s.Env = "3g", "/h/s", map[string]string{} }},
@@ -145,10 +149,12 @@ func TestEmpty(t *testing.T) {
 	}
 }
 
-// Retarget points the runspec at another repository and lets jobs and the signal default to its new directory; everything else is kept.
+// Retarget points the runspec at another repository, lets jobs and the signal default to its new directory and drops the own prompt; everything else is kept.
 func TestRetarget(t *testing.T) {
-	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g")
-	out, err := Retarget(in, "/h/.crew/p/eval/code")
+	in := shipped(t, "# crew_jobDir:\n  #   default: /h/.crew/p/jobs", "crew_jobDir:\n    default: /x/jobs", "memory: 2g", "memory: 4g",
+		"# crew_systemPrompt:", "crew_systemPrompt:", "#   description: the agent's", "  description: the agent's", "#   default: <absolute path to the prompt>", "  default: /x/prompt.md",
+		"# kits:\n#   - ./network", "kits:\n  - ./network")
+	out, err := Retarget(in, "/h/.crew/p/eval/code", "/h/.crew/p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +162,56 @@ func TestRetarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.CodeRepo != "/h/.crew/p/eval/code" || s.JobDir != "/h/.crew/p/eval/jobs" || s.SignalFile != "/h/.crew/p/eval/signal" {
+	if s.CodeRepo != "/h/.crew/p/eval/code" || s.JobDir != "/h/.crew/p/eval/jobs" || s.SignalFile != "/h/.crew/p/eval/signal" || s.SystemPrompt != "" {
 		t.Errorf("repo %s jobs %s signal %s", s.CodeRepo, s.JobDir, s.SignalFile)
 	}
 	if s.Memory != "4g" || s.Secret.File != "/h/.crew/p/secret" || s.MaxWall != "6h" || !reflect.DeepEqual(s.Env, shippedEnv) {
 		t.Errorf("lost settings: %+v", s)
+	}
+	if !reflect.DeepEqual(s.Kits, []string{"/h/.crew/p/network"}) {
+		t.Errorf("kits %v, want the project's network directory", s.Kits)
+	}
+}
+
+// Kits resolve as sbx env resolves them and become sbx create flags after the size; a kit with args is refused.
+func TestKits(t *testing.T) {
+	in := shipped(t, "# kits:\n#   - ./network", "kits:\n  - ./network\n  - ../shared\n  - /abs/kit\n  - org/kit:1\n  - k.zip\n  - org/kit:release.zip")
+	s, err := Parse("x", in, "/h/.crew/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/h/.crew/p/network", "/h/.crew/shared", "/abs/kit", "org/kit:1", "/h/.crew/p/k.zip", "org/kit:release.zip"}
+	if !reflect.DeepEqual(s.Kits, want) {
+		t.Errorf("kits %v, want %v", s.Kits, want)
+	}
+	if got := strings.Join(s.CreateArgs("sb")[:8], " "); got != "create --name sb -t "+DefaultTemplate+" --memory 2g --kit" {
+		t.Errorf("create args %s", got)
+	}
+	if none, _ := Parse("x", shipped(t), "/h/.crew/p"); len(none.Kits) != 0 || len(none.CreateArgs("sb")) != 7 {
+		t.Errorf("a spec without kits passes %v", none.CreateArgs("sb"))
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - source: ./tool\n    args:\n      v: \"1\""), "/h/.crew/p")
+	var e *Error
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("a kit with args: %v", err)
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits: ."), "/h/.crew/p")
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("kits not a list: %v", err)
+	}
+	if empty, err := Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:"), "/h/.crew/p"); err != nil || len(empty.Kits) != 0 {
+		t.Errorf("empty kits: %v %v", empty, err)
+	}
+	// sbx takes a kit's directory whole: never the project's directory, never one holding the secret file
+	for _, k := range []string{".", "..", "/h"} {
+		_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - "+k), "/h/.crew/p")
+		if !errors.As(err, &e) || e.Reason != BadKit {
+			t.Errorf("kit %s: %v", k, err)
+		}
+	}
+	_, err = Parse("x", shipped(t, "# kits:\n#   - ./network", "kits:\n  - /s", "/h/.crew/p/secret", "/s/secret"), "/h/.crew/p")
+	if !errors.As(err, &e) || e.Reason != BadKit {
+		t.Errorf("a kit holding the secret: %v", err)
 	}
 }
 

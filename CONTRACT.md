@@ -4,7 +4,7 @@ The plugin runs one implementation task at a time in a Docker Sandbox and report
 
 ## 1. Configuration
 
-One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned and no sandbox kept for recovery, since jobs are found under the root they started in.
+One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/<project>` validates it. Nothing else on the host is read but the kits it names. crew reads the keys below; it accepts the others and ignores them. `CREW_HOME`, when set, replaces `~/.crew` in every path of this contract; change it only with no job running or orphaned and no sandbox kept for recovery, since jobs are found under the root they started in.
 
 | Key | Required | Optional, with defaults |
 |---|---|---|
@@ -12,9 +12,12 @@ One file, `~/.crew/<project>/sbxenv.yaml`, read by `crew` — Docker Sandboxes' 
 | `secrets.<name>` | exactly one: `command` as `cat '<file>'` (a file holding the raw token) or `/usr/bin/security find-generic-password -s <service> -a <account> -w` (a macOS generic-password item), or `ref` (a 1Password `op://` reference) | |
 | `env` | `ANTHROPIC_BASE_URL`, `AGENT_MODEL` — literal strings, passed into the sandbox verbatim; never `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` | any other variable, such as `CLAUDE_CODE_*` and `API_TIMEOUT_MS` |
 | `sandboxOptions` | | `template` (image id or tag; default the `claude-code` sandbox image), `memory` (`<n>m\|g`, 2g) and `cpus` (default every host CPU) — the VM's size |
-| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file in a directory of its own, outside `CODE_REPO` — that whole directory is mounted read-only; default the plugin's `agent/system.md`) |
+| `kits` | | kit references, one string each, passed to `sbx create` as `--kit`: an explicit relative path (`.`, `./…`, `../…`) resolved against the spec's directory, anything else as written. A directory of its own, such as `- ./network` for `~/.crew/<project>/network/`, is a kit: its `network.yaml` (the plugin's `templates/network.yaml`) is the project's network on top of the global `sbx` policy — `allow` opens a host, `deny` closes one and wins over every allow. `sbx` takes a kit's directory whole, so one that holds the project's directory or the secret file is refused |
+| `args.<name>.default` | | crew's own: `crew_maxTurns` (300), `crew_maxWall` (`MAX_WALL` below, 6h), `crew_maxIdle` (30m), `crew_jobDir` (`~/.crew/<project>/jobs`), `crew_signalFile` (`SIGNAL_FILE` below, `~/.crew/<project>/signal`), `crew_systemPrompt` (the agent's system prompt: a host file in a directory of its own, outside `CODE_REPO` — that whole directory is mounted read-only; default the plugin's `agent/system.md`), `crew_warmUp` (`crew warm`'s command in `CODE_REPO`, in bash; default Go's module, build, vet and test caches, then `golangci-lint` and `staticcheck`'s) |
 
 `sandboxOptions.template` is a pin, not a choice: the image must derive from Docker's `claude-code` sandbox template — user `agent`, `claude`, `git`, `jq` present. `crew doctor --probe` checks that inside the image it is given; any other image voids §7.
+
+`crew warm` makes the project's warm snapshot, `crew-<project>-<hash>:warm-<pin and image>-<go.sum files>-<time>`, on this host for this user: a sandbox from the pin, on a clone of `CODE_REPO`'s branch, with the spec's environment, kits and size, runs `crew_warmUp` without the agent and is saved under a new tag; the project's other snapshots are removed. It never ran the agent and holds no secret. It holds the project lock while it runs, so `crew spawn` refuses meanwhile, and refuses itself while a job runs. `crew spawn` starts a job's sandbox from the newest snapshot made from the current pin while the pin names the same image, and names it in `output.md`'s footer; without one, from the pin. A snapshot that fails to start where the pin starts is removed, and `crew spawn` says so on stderr. A `go.sum` committed since only makes the snapshot stale, and `crew doctor` says so; the pin's tag pulled again leaves it unused.
 
 Known without configuration: the host user is whoever runs `crew spawn` (sbx state — login, image, secrets, policy — is per user); the sandbox user is `agent`, from the image; the endpoint host is the host part of `ANTHROPIC_BASE_URL`; the three `ANTHROPIC_DEFAULT_*_MODEL` tiers are `AGENT_MODEL` unless `env` gives them a value; the commit identity is the host user's git identity for `CODE_REPO` (`user.name` and `user.email` as `git config` resolves them there — the clone in the sandbox has none of its own).
 
@@ -86,7 +89,7 @@ Files read:
 | File | When | Holds |
 |---|---|---|
 | `.running` | while the job runs | the host monitor's PID; mtime advances every 5 s while the agent is alive |
-| `output.md` | on completion | the agent's final response in the schema above, then a run-metrics footer: start and end in UTC, turns, tokens, exec time, plugin version, `TEMPLATE` as given, `sbx` version |
+| `output.md` | on completion | the agent's final response in the schema above, then a run-metrics footer: start and end in UTC, turns, tokens, exec time, plugin version, `TEMPLATE` as given and the warm snapshot the sandbox started from, `sbx` version |
 | `error.log` | always | the agent's stderr; on a failure the monitor appends one `classification: <kind>` line |
 | `trace.jsonl` | always | the full stream-json trace |
 | `.done` or `.failed` | at the end, exactly one | `.done`: the agent exited 0 with a non-empty `output.md`; `.failed`: anything else |
@@ -107,7 +110,7 @@ crew cancel <job>
 
 Stops the running job: `TERM` to the agent inside the sandbox, its commits fetched (§6), the sandbox removed, `.failed` with `classification: cancelled`, the signal line written. Idempotent on a job already finished.
 
-Every `crew spawn` and `crew cancel` reconciles before it does anything else: a `.running` whose PID is not a live `crew spawn` or `crew watch` process — a dead monitor, or a host reboot that handed the PID to something else — becomes `.failed` with `classification: orphaned`, its sandbox is removed if it still exists, and the signal line is written. `crew doctor` reports the same condition without acting on it. No orchestrator needs its own reaper, and a stale `.running` never blocks the next job.
+Every `crew spawn`, `crew cancel` and `crew warm` reconciles before it does anything else: a `.running` whose PID is not a live `crew spawn` or `crew watch` process — a dead monitor, or a host reboot that handed the PID to something else — becomes `.failed` with `classification: orphaned`, its sandbox is removed if it still exists, and the signal line is written. `crew doctor` reports the same condition without acting on it. No orchestrator needs its own reaper, and a stale `.running` never blocks the next job.
 
 ## 6. Code
 

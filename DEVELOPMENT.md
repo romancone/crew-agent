@@ -41,11 +41,12 @@ CI (`.github/workflows/ci.yml`) runs `make check` on Linux and macOS.
 
 ## Branches and releases
 
-- **`dev` takes every change**, as a pull request. **`main` is what users install**, and changes only by a release pull request from `dev`.
+- **`dev` takes every change**, as a pull request; a maintainer pushes a change that leaves the version alone directly. **`main` is what users install**, and changes only by a release pull request from `dev`.
+- **`next` batches version bumps without a release.** It stays a draft pull request to `dev`; CI runs on every push, and marking it ready and merging publishes the batch as one pre-release. Before merging, bring `next` up to date with `dev` and push, so the version check reruns against the current `dev`.
 - **A change to `go/` bumps `version`** in `plugin.json` in the same pull request; CI fails otherwise, because each version's binaries are built once.
 - **No tag is pushed by hand.** A push to `dev` with a new version publishes the GitHub pre-release `v<version>`, with both binaries and `SHA256SUMS`, which the shim fetches. Merging the release pull request into `main` promotes it to the latest release.
 - **`<owner>/crew-agent@dev`** as the marketplace installs the development channel.
-- **`.github/ruleset.json`** holds `dev` and `main` to pull requests with passing checks; a maintainer applies it once with `gh api repos/{owner}/{repo}/rulesets --input .github/ruleset.json`.
+- **`.github/ruleset.json`** holds `dev` and `main` to pull requests with passing checks, which repository admins bypass; a maintainer applies it once with `gh api repos/{owner}/{repo}/rulesets --input .github/ruleset.json`.
 
 Claude Code updates installed copies only when the version changes. After an update, restart any session that spawns agents. Every job's `output.md` records the plugin version, the image and the `sbx` version.
 
@@ -67,7 +68,11 @@ A job that cannot be collected — the closing commit fails, the fetch fails, or
 
 ## crew eval
 
-Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
+Each example runs in `~/.crew/<project>/eval/`: the project's spec, pointed at a throwaway repository there, with the plugin's prompt in place of `crew_systemPrompt`. Your own repository is never touched. The agent's `Status: PASS` is not the score: `check.sh` runs in a fresh sandbox the agent never touched, on what reached the host. A new example is a directory under `tests/evals/` with a `task.md` and a `check.sh`.
+
+## crew warm
+
+Creates `crew-warm-<pid>` from the pin as `crew spawn` would, runs `crew_warmUp` in the clone with `sbx exec`, stops it and saves it with `sbx template save` as `crew-<project>-<8 hex of the name>:warm-<12 hex of the pin and its image id>-<12 hex of every go.sum at HEAD>-<unix time>`. The pin's image id is its `sbx template ls --all` entry, by digest, else by repository and tag. `crew spawn` takes the newest tag with the prefix of the pin and the image it names now, `--pull never`; the go.sum part only tells `crew doctor` the snapshot is stale. `crew doctor` names the snapshot; `sbx template rm --force <it>` removes one.
 
 ## crew link
 

@@ -36,9 +36,9 @@ func Groupname() string {
 // IsDarwin reports macOS.
 func IsDarwin() bool { return runtime.GOOS == "darwin" }
 
-var argsRe = regexp.MustCompile(`(spawn|watch)_agent|crew (spawn|watch)`)
+var argsRe = regexp.MustCompile(`(spawn|watch)_agent|crew (spawn|watch|cancel|warm)`)
 
-// PIDAlive reports whether pid is a live spawn or watch process of the plugin — a reused PID is not.
+// PIDAlive reports whether pid is a live spawn, watch, cancel or warm process of the plugin — a reused PID is not.
 func PIDAlive(pid string) bool {
 	if _, err := strconv.Atoi(strings.TrimSpace(pid)); err != nil {
 		return false

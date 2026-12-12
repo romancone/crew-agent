@@ -14,6 +14,11 @@ sandboxOptions:
   # cpus: 4
   # template: docker.io/docker/sandbox-templates:claude-code
 
+# the project's network on top of the global sbx policy: a directory of its own beside this file, such as ./network,
+# holding only a copy of the plugin's templates/network.yaml — sbx takes a kit's directory whole
+# kits:
+#   - ./network
+
 # exactly one source for the model token; the credential proxy resolves it on the host
 secrets:
   anthropic:
@@ -55,3 +60,6 @@ args:
   # crew_systemPrompt:
   #   description: the agent's system prompt, a host file in a directory of its own, outside the code repository; unset, the plugin's own
   #   default: <absolute path to the prompt>
+  # crew_warmUp:
+  #   description: crew warm's command in the repository, in bash; unset, Go's module, build, vet, test and lint caches
+  #   default: go mod download && go build ./...

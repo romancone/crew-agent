@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"crew-agent/internal/runspec"
 	"crew-agent/internal/testutil"
+	"crew-agent/internal/warm"
 )
 
 // Each case runs on the stand-in sbx in a throwaway HOME and checks the status of the checks it is about.
@@ -34,6 +36,7 @@ func TestDoctor(t *testing.T) {
 		setup func(t *testing.T, home string)
 		env   []string
 		want  map[string]Status
+		none  []string // checks not reported
 	}{
 		"valid": {setup: valid, want: map[string]Status{
 			"config.runspec": OK, "config.sbxenv": OK, "config.branch": OK, "config.identity": OK, "config.jobdir": OK, "config.signal": OK,
@@ -83,6 +86,7 @@ func TestDoctor(t *testing.T) {
 		}), want: map[string]Status{"config.job": Warn}},
 		"sbx stale":   {setup: valid, env: []string{"FAKE_STALE=1"}, want: map[string]Status{"sbx.stale": Missing}},
 		"sbx newer":   {setup: valid, env: []string{"FAKE_VERSION=0.60.0"}, want: map[string]Status{"sbx.version": OK, "sbx.tested": Warn}},
+		"sbx update":  {setup: valid, env: []string{"FAKE_UPDATE=0.57.0"}, want: map[string]Status{"sbx.update": Warn, "sbx.daemon": OK}},
 		"sbx too old": {setup: valid, env: []string{"FAKE_VERSION=0.30.0"}, want: map[string]Status{"sbx.version": Missing}},
 		"crew linked": {setup: then(func(t *testing.T, home string) {
 			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\n# written by crew link\n", 0o755)
@@ -90,7 +94,28 @@ func TestDoctor(t *testing.T) {
 		"foreign crew": {setup: then(func(t *testing.T, home string) {
 			write(t, filepath.Join(mk(t, filepath.Join(home, "fakebin")), "crew"), "#!/bin/sh\necho mine\n", 0o755)
 		}), want: map[string]Status{"plugin.path": Warn}},
+		"kit valid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), want: map[string]Status{"config.kit": OK}},
+		"kit invalid": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), env: []string{"FAKE_BADKIT=1"},
+			want: map[string]Status{"config.kit": Missing}},
+		"kit without sbx kit": {setup: then(func(t *testing.T, home string) { addKits(t, home) }), env: []string{"FAKE_BADKIT=1", "FAKE_NOKIT=1"},
+			want: map[string]Status{"config.runspec": OK}, none: []string{"config.kit"}},
 		"template pulled": {setup: valid, env: []string{`FAKE_TEMPLATES=[{"id":"x","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"}]`},
+			want: map[string]Status{"sbx.template": OK}},
+		"warm current": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img1")+"0-1")},
+			want: map[string]Status{"sbx.warm": OK}},
+		"warm stale": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img1")+"aaaaaaaaaaaa-1")},
+			want: map[string]Status{"sbx.warm": Warn}},
+		"warm other pin": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix("old", "sha256:img1")+"0-1")},
+			want: map[string]Status{"sbx.warm": Warn}},
+		"warm sandbox left": {setup: valid, env: []string{`FAKE_SANDBOXES=[{"name":"crew-warm-99999999"}]`},
+			want: map[string]Status{"config.leftover": Warn}},
+		"warm other image": {setup: valid, env: []string{"FAKE_TEMPLATES=" + snap(warm.Prefix(runspec.DefaultTemplate, "sha256:img0")+"0-1")},
+			want: map[string]Status{"sbx.warm": Warn}},
+		"template by digest": {setup: then(func(t *testing.T, home string) {
+			f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+			b, _ := os.ReadFile(f)
+			write(t, f, strings.Replace(string(b), "  # template: docker.io/docker/sandbox-templates:claude-code", "  template: ghcr.io/x/sbx:v1@sha256:a031ae0b5e84a1e0", 1), 0o600)
+		}), env: []string{`FAKE_TEMPLATES=[{"id":"sha256:a031ae0b5e84a1e0","repository":"ghcr.io/x/sbx","tag":""}]`},
 			want: map[string]Status{"sbx.template": OK}},
 	}
 	for name, c := range cases {
@@ -108,6 +133,11 @@ func TestDoctor(t *testing.T) {
 			for id, want := range c.want {
 				if got, ok := rp.Status(id); !ok || got != want {
 					t.Errorf("%s: got %v (reported %v), want %v", id, got, ok, want)
+				}
+			}
+			for _, id := range c.none {
+				if got, ok := rp.Status(id); ok {
+					t.Errorf("%s reported %v", id, got)
 				}
 			}
 			if _, ok := rp.Status("sbx.stale"); ok && c.want["sbx.stale"] != Missing {
@@ -145,4 +175,17 @@ func ownPrompt(t *testing.T, home, path string) {
 	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
 	b, _ := os.ReadFile(f)
 	write(t, f, string(b)+"  crew_systemPrompt:\n    default: "+path+"\n", 0o600)
+}
+
+// addKits makes the project's network directory its kit.
+func addKits(t *testing.T, home string) {
+	f := filepath.Join(home, ".crew", "p", "sbxenv.yaml")
+	b, _ := os.ReadFile(f)
+	write(t, f, string(b)+"kits:\n  - ./network\n", 0o600)
+}
+
+// snap is a template list holding the default pin, image sha256:img1, and one warm snapshot of project p.
+func snap(tag string) string {
+	return `[{"id":"sha256:img1","repository":"docker.io/docker/sandbox-templates","tag":"claude-code"},` +
+		`{"id":"sha256:1","repository":"docker.io/library/` + warm.Repo("p") + `","tag":"` + tag + `"}]`
 }

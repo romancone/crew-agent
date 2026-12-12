@@ -4,7 +4,7 @@ A Claude Code plugin that runs a coding agent in a Docker Sandbox microVM. The a
 
 ## Why
 
-- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint.
+- **Security** — the model token stays on the host; the agent sees a placeholder and holds no git credential. Network is your `sbx` policy plus the endpoint, and a project's own network kit when its spec lists one.
 - **Isolation** — each job is a microVM on a private clone: full autonomy, no prompts, for short tasks or long ones where mistakes are cheap. Only its commits reach your branch.
 - **Distribution** — the agent's tools come from a prebuilt image; pin it by digest in the spec and every host runs the same.
 - **Nothing lost** — whatever the agent left uncommitted is committed before the sandbox goes.
@@ -64,11 +64,55 @@ crew doctor --probe
 crew eval sandbox-report
 ```
 
-With one project under `~/.crew/`, `--project` is optional everywhere.
+**2.4** Optional: fills a snapshot's dependency, build and lint caches on your branch, so each task starts warm instead of downloading and building from nothing. Go by default; `crew_warmUp` in the spec sets another command. Run it again when `crew doctor` says the snapshot is stale; 6 explains it.
 
-## The agent's spec
+```bash
+crew warm
+```
 
-2.1 writes `~/.crew/myapp/sbxenv.yaml`. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
+With one project under `~/.crew/`, `--project` is optional everywhere. Section 5 explains the spec 2.1 writes.
+
+## 3. Run a task
+
+**3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.
+
+```bash
+printf 'Type: feature\n\nAdd a README.md with one line: hello.\n' > ~/task-001.md
+```
+
+**3.2** Runs it as attempt `001`. It prints the job directory and returns; the agent works in the background.
+
+```bash
+crew spawn --task ~/task-001.md 001
+```
+
+**3.3** When the job ends, its directory holds `.done` or `.failed`, the agent's report in `output.md`, and the agent's commits are on your branch:
+
+```bash
+cat ~/.crew/myapp/jobs/*/*-task-001-run-001/output.md
+```
+
+Stop a running job with `crew cancel <job directory>`. Inside Claude Code, `/crew-agent:spawn-agent` does 3.2 for you.
+
+## 4. Update and remove
+
+**4.1** Updates the plugin; `crew` follows on its own:
+
+```bash
+claude plugin update crew-agent@crew
+```
+
+**4.2** Removes a project and everything it wrote; its warm snapshot stays in `sbx` (6):
+
+```bash
+rm -rf ~/.crew/myapp
+```
+
+## 5. The agent's spec
+
+### 5.1 `~/.crew/myapp/sbxenv.yaml`
+
+2.1 writes it. It is Docker Sandboxes' own environment file, so `sbx env plan ~/.crew/myapp` validates it; crew reads the keys [CONTRACT.md](CONTRACT.md) lists. Edit it to pin an image, size the VM, change a limit or add a variable, then run `crew doctor`.
 
 ```yaml
 schemaVersion: "1"
@@ -109,44 +153,50 @@ args:                                     # crew's own limits
 
 To give the agent your own prompt, add `crew_systemPrompt` to `args`: a host file in a directory of its own, outside the code repository — the sandbox reads that whole directory; it then defines the task file and the output. `CREW_HOME` moves `~/.crew`.
 
-## 3. Run a task
+### 5.2 The project's network
 
-**3.1** Writes a task. Its `Type:` line is one of `feature`, `refactor`, `bugfix`, `investigation`.
+The global network policy is `sbx`'s own, kept per host user in `sbx`'s state, not in a file: `sbx policy init balanced` sets it, `sbx policy ls` shows it, `sbx policy allow network …` and `sbx policy deny network …` change it, and every sandbox of that user gets it. crew adds one rule to each job's sandbox: the endpoint's host and port.
 
-```bash
-printf 'Type: feature\n\nAdd a README.md with one line: hello.\n' > ~/task-001.md
+A project opens or closes hosts on top of it with a kit: a directory of its own beside the spec, any name, such as `network/`, holding only a copy of the plugin's `templates/network.yaml`, any file name. List the directory under `kits`; a relative path resolves against the spec's directory.
+
+```yaml
+kits:
+  - ./network                             # ~/.crew/myapp/network/
 ```
 
-**3.2** Runs it as attempt `001`. It prints the job directory and returns; the agent works in the background.
-
-```bash
-crew spawn --task ~/task-001.md 001
+```yaml
+# syntax=docker/sandbox-kit:3
+# ~/.crew/myapp/network/network.yaml
+schemaVersion: "3"
+kind: mixin
+displayName: project network
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:                            # opens a host the global policy denies
+          - vuln.go.dev
+        deny:                             # closes a host it allows; wins over every allow
+          - api.anthropic.com
 ```
 
-**3.3** When the job ends, its directory holds `.done` or `.failed`, the agent's report in `output.md`, and the agent's commits are on your branch:
+Every host the kit does not name follows the global policy. `sbx` takes a kit's directory whole, so crew refuses a kit that holds the project's directory or the secret file, `- .` among them. `crew doctor` validates each kit.
 
-```bash
-cat ~/.crew/myapp/jobs/*/*-task-001-run-001/output.md
-```
+## 6. Warm snapshots
 
-Stop a running job with `crew cancel <job directory>`. Inside Claude Code, `/crew-agent:spawn-agent` does 3.2 for you.
+`sbx` downloads the pinned image once and keeps it. The project's own caches — Go modules, build, lint — start empty in every sandbox, so each task downloads and builds them again.
 
-## Update and remove
+`crew warm` (2.4) fills them once: it runs `crew_warmUp` on a clone of your branch, without the agent, and saves the sandbox as a snapshot. `crew spawn` then starts every job from it; the job's footer names it.
 
-Updates the plugin; `crew` follows on its own:
+- After a `go.sum` change, `crew doctor` warns; run `crew warm` again.
+- After a new pin, or the pin's tag pulled to a new image, the snapshot is not used; run `crew warm` again.
+- A snapshot that fails to start is removed, and the job starts from the pin.
+- `crew warm` refuses while a job runs.
 
-```bash
-claude plugin update crew-agent@crew
-```
+`sbx template ls` lists the pin, the snapshots and the images `sbx` builds for kits; `sbx template rm --force <name>` removes one, and `crew doctor` names the snapshot. Avoid plain `sbx template prune`: it deletes a pin pulled by digest.
 
-Removes a project and everything it wrote:
-
-```bash
-rm -rf ~/.crew/myapp
-```
-
-## More
+## 7. More
 
 - [CONTRACT.md](CONTRACT.md) — configuration, a job's input and output, guarantees.
 - [DEVELOPMENT.md](DEVELOPMENT.md) — how a job runs, `crew setup` in detail, versions, and how to change the plugin.
-- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"`, and check with `crew eval go-build-env`.
+- Go projects: `crew setup --template <a Go image>`, allow the Go module hosts with `sbx policy allow network "proxy.golang.org:443,sum.golang.org:443,storage.googleapis.com:443,vuln.go.dev:443"` — or for one project in its network kit — and check with `crew eval go-build-env`.
